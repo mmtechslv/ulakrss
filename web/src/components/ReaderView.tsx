@@ -9,10 +9,17 @@ import {
   RefreshCw,
   Search,
   Star,
+  Tag,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
-import { apiClient, type Entry, type EntryStats, type Subscription } from "@/api";
+import {
+  apiClient,
+  type Entry,
+  type EntryStats,
+  type Subscription,
+  type TagCount,
+} from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,8 +48,19 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [starredOnly, setStarredOnly] = useState(false);
   const [selectedFeedId, setSelectedFeedId] = useState<string>("");
+  const [selectedTag, setSelectedTag] = useState<string>("");
+  const [topTags, setTopTags] = useState<TagCount[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadTags = useCallback(async () => {
+    try {
+      const tags = await apiClient.listEntryTags(40);
+      setTopTags(tags);
+    } catch {
+      // ignore non-critical tag facet error
+    }
+  }, []);
 
   const loadEntries = useCallback(
     async (opts: { append?: boolean; cursor?: string } = {}) => {
@@ -52,6 +70,7 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
           limit: 25,
           cursor: opts.cursor,
           feed_id: selectedFeedId || undefined,
+          tag: selectedTag || undefined,
           q: activeQuery || undefined,
           unread_only: unreadOnly,
           starred_only: starredOnly,
@@ -59,13 +78,16 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
         setEntries((prev) => (opts.append ? [...prev, ...page.items] : page.items));
         setNextCursor(page.next_cursor);
         setHasMore(page.has_more);
+        if (!opts.append) {
+          void loadTags();
+        }
       } catch (err) {
         onNotice((err as Error).message);
       } finally {
         setLoading(false);
       }
     },
-    [selectedFeedId, activeQuery, unreadOnly, starredOnly, onNotice],
+    [selectedFeedId, selectedTag, activeQuery, unreadOnly, starredOnly, loadTags, onNotice],
   );
 
   useEffect(() => {
@@ -338,7 +360,7 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
               </div>
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <Switch checked={unreadOnly} onCheckedChange={setUnreadOnly} />
                 Unread ({stats.total_unread})
@@ -348,6 +370,38 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
                 Starred ({stats.total_starred})
               </label>
             </div>
+
+            {(topTags.length > 0 || selectedTag) && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <Tag className="size-3.5 shrink-0 text-muted-foreground" />
+                <select
+                  aria-label="Filter by tag"
+                  value={selectedTag}
+                  onChange={(e) => setSelectedTag(e.target.value)}
+                  className="h-7 flex-1 min-w-0 rounded-md border border-input bg-background px-2 text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <option value="">All tags</option>
+                  {topTags.map((item) => (
+                    <option key={item.tag} value={item.tag}>
+                      #{item.tag} ({item.count})
+                    </option>
+                  ))}
+                  {selectedTag && !topTags.some((t) => t.tag === selectedTag) && (
+                    <option value={selectedTag}>#{selectedTag}</option>
+                  )}
+                </select>
+                {selectedTag && (
+                  <Badge
+                    variant="secondary"
+                    className="cursor-pointer gap-1 text-[11px]"
+                    onClick={() => setSelectedTag("")}
+                    title="Clear tag filter"
+                  >
+                    #{selectedTag} ×
+                  </Badge>
+                )}
+              </div>
+            )}
           </CardHeader>
           <Separator />
           <CardContent className="flex-1 space-y-1.5 overflow-y-auto px-3">
@@ -390,6 +444,23 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
                         {new Date(entry.published_at).toLocaleDateString()}
                       </span>
                     </div>
+                    {entry.tags && entry.tags.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {entry.tags.slice(0, 3).map((tag) => (
+                          <Badge
+                            key={tag}
+                            variant={selectedTag === tag ? "default" : "secondary"}
+                            className="px-1.5 py-0 text-[10px] font-normal cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedTag((prev) => (prev === tag ? "" : tag));
+                            }}
+                          >
+                            #{tag}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </button>
                 ))}
                 {hasMore && nextCursor && (
@@ -428,6 +499,20 @@ export function ReaderView({ subscriptions, stats, onStatsChange, onNotice }: Re
                   </span>
                 </div>
                 <CardTitle className="text-2xl leading-snug">{selectedEntry.title}</CardTitle>
+                {selectedEntry.tags && selectedEntry.tags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedEntry.tags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant={selectedTag === tag ? "default" : "outline"}
+                        className="cursor-pointer text-xs font-normal"
+                        onClick={() => setSelectedTag((prev) => (prev === tag ? "" : tag))}
+                      >
+                        #{tag}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button variant="outline" size="sm" onClick={handleToggleRead}>
                     {selectedEntry.is_read ? (

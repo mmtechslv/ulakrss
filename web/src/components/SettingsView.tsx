@@ -1,7 +1,27 @@
-import { Check, Copy, Cpu, KeyRound, Loader2, Lock, PlugZap, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import {
+  Check,
+  Copy,
+  Cpu,
+  KeyRound,
+  Loader2,
+  Lock,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Tags,
+  Trash2,
+} from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
 
-import { apiClient, type AIConfig, type AIConfigTestResult, type APIToken } from "@/api";
+import {
+  apiClient,
+  type AIConfig,
+  type AIConfigTestResult,
+  type APIToken,
+  type User,
+  type UserTaggingSettings,
+} from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,13 +36,20 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 
 interface SettingsViewProps {
+  currentUser: User;
   aiConfigs: AIConfig[];
   tokens: APIToken[];
   onReload: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
 
-export function SettingsView({ aiConfigs, tokens, onReload, onNotice }: SettingsViewProps) {
+export function SettingsView({
+  currentUser,
+  aiConfigs,
+  tokens,
+  onReload,
+  onNotice,
+}: SettingsViewProps) {
   const [provider, setProvider] = useState("openai");
   const [modelName, setModelName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -33,6 +60,71 @@ export function SettingsView({ aiConfigs, tokens, onReload, onNotice }: Settings
   const [copied, setCopied] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, AIConfigTestResult>>({});
+
+  const [taggingSettings, setTaggingSettings] = useState<UserTaggingSettings | null>(null);
+  const [tagMethod, setTagMethod] = useState<"default" | "yake" | "ai">("default");
+  const [tagAiConfigId, setTagAiConfigId] = useState("");
+  const [tagModelOverride, setTagModelOverride] = useState("");
+  const [tagMaxTags, setTagMaxTags] = useState("5");
+  const [savingTagging, setSavingTagging] = useState(false);
+  const [retagging, setRetagging] = useState(false);
+
+  const isManaged = currentUser.ai_managed_by_admin;
+
+  useEffect(() => {
+    if (isManaged) return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await apiClient.getUserTaggingSettings();
+        if (!active) return;
+        setTaggingSettings(res);
+        setTagMethod(res.tagging_method);
+        setTagAiConfigId(res.tagging_ai_config_id ?? "");
+        setTagModelOverride(res.tagging_model_override ?? "");
+        setTagMaxTags(String(res.tagging_max_tags));
+      } catch {
+        // Ignore transient tagging load errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isManaged]);
+
+  async function handleSaveTagging(e: FormEvent) {
+    e.preventDefault();
+    setSavingTagging(true);
+    try {
+      const parsedMax = Math.min(10, Math.max(1, Number.parseInt(tagMaxTags, 10) || 5));
+      const updated = await apiClient.updateUserTaggingSettings({
+        tagging_method: tagMethod,
+        tagging_ai_config_id: tagMethod === "ai" ? tagAiConfigId || null : null,
+        tagging_model_override: tagMethod === "ai" ? tagModelOverride.trim() || null : null,
+        tagging_max_tags: parsedMax,
+      });
+      setTaggingSettings(updated);
+      setTagMaxTags(String(updated.tagging_max_tags));
+      await onReload();
+      onNotice("Saved article auto-tagging preferences.");
+    } catch (err) {
+      onNotice((err as Error).message);
+    } finally {
+      setSavingTagging(false);
+    }
+  }
+
+  async function handleRetagRecent() {
+    setRetagging(true);
+    try {
+      const res = await apiClient.retagUserEntries();
+      onNotice(`Tagged ${res.tagged_count} recent article(s) using your preferences.`);
+    } catch (err) {
+      onNotice((err as Error).message);
+    } finally {
+      setRetagging(false);
+    }
+  }
 
   async function handleSaveAI(e: FormEvent) {
     e.preventDefault();
@@ -118,20 +210,59 @@ export function SettingsView({ aiConfigs, tokens, onReload, onNotice }: Settings
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Cpu className="size-4 text-muted-foreground" />
-            <CardTitle className="text-base">BYOK AI Providers</CardTitle>
-          </div>
-          <CardDescription className="text-xs">
-            Bring your own OpenAI, Anthropic, Gemini, Ollama, or vLLM key. Keys are encrypted at
-            rest with Fernet.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <form onSubmit={handleSaveAI} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+      <div className="space-y-6">
+        {isManaged ? (
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="size-4 text-primary" />
+                  <CardTitle className="text-base">
+                    AI &amp; Tagging Managed by Administrator
+                  </CardTitle>
+                </div>
+                <Badge variant="secondary">Managed by Admin</Badge>
+              </div>
+              <CardDescription className="text-xs">
+                Your AI provider, chat/digest model, and article tagging settings are centrally
+                managed by an administrator. Personal BYOK setup is disabled for your account.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-2">
+                <span className="text-xs text-muted-foreground">Assigned Group</span>
+                <Badge variant="outline">
+                  {currentUser.ai_group_name ?? "Global Default Policy"}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-2">
+                <span className="text-xs text-muted-foreground">Active AI Model</span>
+                <span className="font-mono text-xs font-medium">
+                  {currentUser.effective_ai_label ?? "Configured by Administrator"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-2">
+                <span className="text-xs text-muted-foreground">Effective Tagging Method</span>
+                <Badge variant="outline">{currentUser.effective_tagging_method}</Badge>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <>
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <Cpu className="size-4 text-muted-foreground" />
+                  <CardTitle className="text-base">BYOK AI Providers</CardTitle>
+                </div>
+                <CardDescription className="text-xs">
+                  Bring your own OpenAI, Anthropic, Gemini, Ollama, or vLLM key. Keys are encrypted
+                  at rest with Fernet.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                <form onSubmit={handleSaveAI} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ai-provider">Provider</Label>
                 <Input
@@ -242,6 +373,116 @@ export function SettingsView({ aiConfigs, tokens, onReload, onNotice }: Settings
           </div>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Tags className="size-4 text-muted-foreground" />
+              <CardTitle className="text-base">Automatic Article Tagging</CardTitle>
+            </div>
+            <Badge variant="outline">
+              Active: {taggingSettings?.effective_method ?? currentUser.effective_tagging_method}
+            </Badge>
+          </div>
+          <CardDescription className="text-xs">
+            Automatically extract topic tags on incoming articles with local YAKE keywords or a
+            dedicated small/mini AI model from your configured providers.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={handleSaveTagging} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="user-tag-method">Tagging Method</Label>
+                <select
+                  id="user-tag-method"
+                  value={tagMethod}
+                  onChange={(e) => setTagMethod(e.target.value as "default" | "yake" | "ai")}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <option value="default">Default (Follow Global Policy)</option>
+                  <option value="yake">YAKE (Local Keyword Extractor)</option>
+                  <option value="ai">AI Small / Mini Model</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="user-tag-max">Max Tags (1-10)</Label>
+                <Input
+                  id="user-tag-max"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={tagMaxTags}
+                  onChange={(e) => setTagMaxTags(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {tagMethod === "ai" && (
+              <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-tag-provider">Provider for Tagging</Label>
+                  <select
+                    id="user-tag-provider"
+                    value={tagAiConfigId}
+                    onChange={(e) => setTagAiConfigId(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <option value="">Use Primary BYOK Provider</option>
+                    {aiConfigs.map((cfg) => (
+                      <option key={cfg.id} value={cfg.id}>
+                        {cfg.provider} / {cfg.model_name}
+                      </option>
+                    ))}
+                  </select>
+                  {aiConfigs.length === 0 && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      Add a BYOK AI provider above to enable mini-model tagging (falls back to YAKE
+                      until configured).
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-tag-model-override">
+                    Small / Mini Model Override <span className="text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input
+                    id="user-tag-model-override"
+                    value={tagModelOverride}
+                    onChange={(e) => setTagModelOverride(e.target.value)}
+                    placeholder="e.g. gpt-4o-mini, gemini-2.0-flash-lite, llama3.2:3b"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" size="sm" disabled={savingTagging}>
+                {savingTagging && <Loader2 className="size-3.5 animate-spin" />}
+                Save Tagging Settings
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={retagging}
+                onClick={handleRetagRecent}
+              >
+                {retagging ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+                Retag Recent Articles
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+          </>
+        )}
+      </div>
 
       <Card>
         <CardHeader>

@@ -55,15 +55,18 @@ To ensure 100% parity between engines, the codebase must enforce four portabilit
 All fetched RSS article text and sanitized HTML are stored directly in the database to keep `api` and `worker` pods stateless and enable fast FTS queries for AI context retrieval.
 
 ### Identity & Access
-* **`users`**: `id`, `oidc_issuer`, `oidc_sub` (unique pair), `email`, `display_name`, `role` (`"user"` | `"admin"` | `"main_admin"`), `password_hash` (nullable, local `main_admin` only), `last_login_at` (nullable), `created_at`
+* **`users`**: `id`, `oidc_issuer`, `oidc_sub` (unique pair), `email`, `display_name`, `role` (`"user"` | `"admin"` | `"main_admin"`), `password_hash` (nullable, local `main_admin` only), `ai_managed_by_admin`, `ai_group_id` (nullable FK to `ai_groups`), personal tagging preferences (`tagging_method`, `tagging_ai_config_id`, `tagging_model_override`, `tagging_max_tags`), `last_login_at` (nullable), `created_at`
 * **`user_api_tokens`**: `id`, `user_id`, `name`, `token_hash`, `scopes`, `last_used_at`, `expires_at` (for MCP and scripts)
 * **`user_ai_configs`**: `id`, `user_id`, `provider`, `model_name`, `base_url` (nullable, for Ollama/vLLM), `encrypted_api_key`
+* **`global_ai_configs`**: `id`, `name`, `provider`, `model_name`, `base_url` (nullable), `encrypted_api_key`, `is_default` (admin-managed shared providers)
+* **`ai_groups`**: `id`, `name`, `description`, `ai_config_id` (nullable FK to `global_ai_configs`), group tagging policy (`tagging_method`, `tagging_ai_config_id`, `tagging_model_override`)
+* **`system_settings`**: singleton global policy row (`default_global_ai_config_id`, `tagging_method`, `tagging_ai_config_id`, `tagging_model_override`, `tagging_max_tags`)
 
 ### RSS Ingestion & Reading
 * **`feeds`**: `id`, `url` (unique), `title`, `site_url`, `etag`, `last_modified`, `last_fetched_at`, `next_fetch_at`, `failure_count`
-* **`entries`**: `id`, `feed_id`, `guid` (unique per feed), `title`, `url`, `author`, `content_html` (sanitized), `content_text` (plain text for FTS/LLM), `published_at`, `created_at`
+* **`entries`**: `id`, `feed_id`, `guid` (unique per feed), `title`, `url`, `author`, `content_html` (sanitized), `content_text` (plain text for FTS/LLM), `tags` (`JSONBVariant` list), `published_at`, `created_at`
 * **`subscriptions`**: `user_id`, `feed_id`, `custom_title`, `category`, `auto_archive_enabled` (boolean, default `false`)
-* **`user_entry_states`**: `user_id`, `entry_id`, `is_read`, `is_starred`, `updated_at`
+* **`user_entry_states`**: `user_id`, `entry_id`, `is_read`, `is_starred`, `ai_tags` (`JSONBVariant` nullable per-user tag override), `updated_at`
 
 ### AI Smart Dashboards & Snapshots
 * **`dashboards`**: `id`, `user_id`, `title`, `prompt`, `feed_ids` (nullable JSON array), `timeframe_days` (default `7`), `auto_schedule_enabled` (boolean, default `false`), `schedule_cron` (nullable), `max_archived_snapshots` (nullable int)
@@ -104,6 +107,10 @@ Users can define persistent home-screen dashboards by specifying a natural-langu
 
 ### Interactive Agent Chat
 * An on-demand chat endpoint (`POST /api/v1/chat/stream`) retrieves relevant recent articles from the user's subscriptions via FTS + recency and streams answers with inline citations back to the source entries.
+
+### Automatic Article Tagging & Managed AI Governance
+* **Auto-Tagging (`yake` + Optional Mini AI Model):** Newly fetched entries are automatically tagged during ingestion using local keyword extraction (`yake`, zero LLM cost) by default, or an optional small/mini LLM configured globally by administrators (with automatic YAKE fallback on LLM failure). Unmanaged BYOK users may also configure personal YAKE or mini-model tagging overrides stored per-user in `user_entry_states.ai_tags` without mutating shared entries for other users.
+* **Global AI Providers, Dedicated AI Groups & User Lockout:** Administrators can define shared `global_ai_configs`, configure system-wide auto-tagging defaults, create dedicated `ai_groups` with specific model and tagging bindings, and mark users as `ai_managed_by_admin` (or assign them to a group). Managed users automatically route AI chats, digests, and tagging through the admin-assigned model, while personal BYOK and tagging setup endpoints return `403 Forbidden` and their Settings/Chat model pickers display a read-only managed status.
 
 ---
 

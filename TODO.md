@@ -97,3 +97,5 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 - [x] Interactive Chat UI feed/timeframe/model scoping, per-message citations, and AbortController cancel/clear controls
 - [x] Admin feed-health & worker diagnostics dashboard view
 - [x] Rate limiting for sensitive authentication endpoints (`/api/v1/admin/auth/login`, `/api/v1/auth/mobile/refresh`)
+- [x] Automatic article tagging on ingestion via `yake` (default) or configurable small/mini AI models, with tag filtering & clickable pills in the Reader UI
+- [x] Global admin-configured AI providers (`global_ai_configs`), system tagging policy (`system_settings`), dedicated managed AI groups (`ai_groups`), and BYOK lockout for admin-managed users
