@@ -1,0 +1,74 @@
+# UlakRSS Docker Compose
+# Default (zero-config SQLite + filesystem archives):
+#   docker compose up --build
+# Production-like PostgreSQL profile:
+#   DATABASE_URL=postgresql+asyncpg://ulakrss:ulakrss@postgres:5432/ulakrss \
+#   docker compose --profile postgres up --build
+
+x-ulakrss-common: &ulakrss-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: ulakrss:0.1.0-alpha
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////data/ulakrss.db}
+    ARCHIVE_STORAGE_BACKEND: ${ARCHIVE_STORAGE_BACKEND:-filesystem}
+    ARCHIVE_LOCAL_PATH: ${ARCHIVE_LOCAL_PATH:-/data/archives}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+    APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
+    SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  volumes:
+    - ./data:/data
+
+services:
+  migrate:
+    <<: *ulakrss-common
+    restart: "no"
+    command: ["sh", "-c", "python -m ulakrss.cli wait-for-db && alembic upgrade head"]
+
+  api:
+    <<: *ulakrss-common
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${PORT:-8000}:8000"
+    command: ["uvicorn", "ulakrss.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  worker:
+    <<: *ulakrss-common
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "ulakrss.worker"]
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ulakrss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ulakrss}
+      POSTGRES_DB: ${POSTGRES_DB:-ulakrss}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ulakrss} -d ${POSTGRES_DB:-ulakrss}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

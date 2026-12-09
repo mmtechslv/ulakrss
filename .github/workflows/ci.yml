@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (uv, ruff, pytest, SQLite & PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ulakrss
+          POSTGRES_PASSWORD: ulakrss_test_password
+          POSTGRES_DB: ulakrss_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Pytest suite (SQLite)
+        run: uv run pytest -v
+
+      - name: Verify Alembic migrations on PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql+asyncpg://ulakrss:ulakrss_test_password@127.0.0.1:5432/ulakrss_test
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+  frontend:
+    name: Web UI (bun)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck Web UI
+        run: bun run typecheck
+
+      - name: Build Web UI
+        run: bun run build
+
+      - name: Run frontend tests
+        run: bun test
+
+  packaging:
+    name: Helm Lint & Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint Helm chart
+        run: helm lint charts/ulakrss
+
+      - name: Build single multi-stage Docker image
+        run: docker build -t ulakrss:ci .
