@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.auth.dependencies import require_admin, require_main_admin
 from ulakrss.config import Settings, get_settings
+from ulakrss.core.ratelimit import enforce_auth_rate_limit
 from ulakrss.core.security import (
     SecretBox,
     SecurityConfigError,
@@ -67,6 +68,12 @@ async def admin_password_login(
             detail="Admin login is not permitted from this source IP address.",
         )
 
+    limiter, bucket_key = enforce_auth_rate_limit(
+        request,
+        scope="admin_login",
+        settings=settings,
+    )
+
     configured_user = (settings.admin_username or "").strip()
     configured_pass = (
         settings.admin_password.get_secret_value() if settings.admin_password else ""
@@ -121,6 +128,7 @@ async def admin_password_login(
 
     await session.commit()
     await session.refresh(user)
+    limiter.reset(bucket_key)
 
     try:
         box = SecretBox.from_settings(settings)

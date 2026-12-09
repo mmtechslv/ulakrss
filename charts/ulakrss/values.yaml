@@ -76,6 +76,8 @@ config:
   adminUsername: ""
   adminLoginAllowedIps: "127.0.0.1/32,::1/128"
   trustedProxyIps: ""
+  authRateLimitMaxAttempts: 10
+  authRateLimitWindowSeconds: 300
 
 # Secrets can be supplied via an existing Kubernetes Secret or inline values.
 secrets:

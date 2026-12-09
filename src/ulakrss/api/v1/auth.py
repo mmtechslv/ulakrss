@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ulakrss.auth.dependencies import get_current_user
 from ulakrss.auth.oidc import OIDCAuthError, OIDCClient, OIDCConfigError, upsert_oidc_user
 from ulakrss.config import Settings, get_settings
+from ulakrss.core.ratelimit import enforce_auth_rate_limit
 from ulakrss.core.security import (
     SecretBox,
     SecurityConfigError,
@@ -321,10 +322,16 @@ async def mobile_oidc_exchange(
 @router.post("/mobile/refresh", response_model=MobileTokenPairResponse)
 async def mobile_refresh_token(
     body: MobileRefreshRequest,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> MobileTokenPairResponse:
     """Rotate a mobile refresh token with replay-attack family revocation."""
+    enforce_auth_rate_limit(
+        request,
+        scope="mobile_refresh",
+        settings=settings,
+    )
     token_hash = hash_pat(body.refresh_token.strip())
     stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
     existing = (await session.execute(stmt)).scalar_one_or_none()
