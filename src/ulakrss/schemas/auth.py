@@ -89,3 +89,34 @@ class AdminUserListResponse(BaseModel):
     users: list[AdminUserRead]
     delegated_admin_id: UUID | None = None
     max_delegated_admins: int = 1
+
+
+class JobQueueSummary(BaseModel):
+    pending: int = 0
+    generating: int = 0
+    completed: int = 0
+    failed: int = 0
+
+
+class FeedHealthItem(BaseModel):
+    id: UUID
+    url: str
+    title: str | None = None
+    subscriber_count: int = 0
+    entry_count: int = 0
+    failure_count: int = 0
+    last_fetched_at: datetime | None = None
+    next_fetch_at: datetime
+    is_due: bool
+
+
+class AdminDiagnosticsResponse(BaseModel):
+    database_dialect: str
+    total_users: int
+    total_feeds: int
+    total_entries: int
+    failing_feeds_count: int
+    due_feeds_count: int
+    snapshots: JobQueueSummary
+    archives: JobQueueSummary
+    feeds: list[FeedHealthItem]

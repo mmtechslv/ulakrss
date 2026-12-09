@@ -6,7 +6,7 @@ import hmac
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.auth.dependencies import require_admin, require_main_admin
@@ -20,12 +20,23 @@ from ulakrss.core.security import (
     is_ip_in_allowlist,
     verify_password,
 )
-from ulakrss.db.models import User, utcnow
+from ulakrss.db.models import (
+    DashboardSnapshot,
+    Entry,
+    EntryArchive,
+    Feed,
+    Subscription,
+    User,
+    utcnow,
+)
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.auth import (
+    AdminDiagnosticsResponse,
     AdminLoginRequest,
     AdminUserListResponse,
     AdminUserRead,
+    FeedHealthItem,
+    JobQueueSummary,
     UserRead,
 )
 
@@ -247,3 +258,144 @@ async def revoke_delegated_admin_role(
     await session.commit()
     await session.refresh(target)
     return _to_admin_user_read(target)
+
+
+def _summarize_job_statuses(rows: list[tuple[str, int]]) -> JobQueueSummary:
+    counts = {status_name: int(count) for status_name, count in rows}
+    return JobQueueSummary(
+        pending=counts.get("pending", 0),
+        generating=counts.get("generating", 0),
+        completed=counts.get("completed", 0),
+        failed=counts.get("failed", 0),
+    )
+
+
+@router.get("/diagnostics", response_model=AdminDiagnosticsResponse)
+async def get_admin_diagnostics(
+    _admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db_session),
+) -> AdminDiagnosticsResponse:
+    """Return system-wide feed health, failure backoff status, and worker job queue counts."""
+    now = utcnow()
+    dialect = session.get_bind().dialect.name
+
+    total_users = int((await session.execute(select(func.count(User.id)))).scalar_one())
+    total_feeds = int((await session.execute(select(func.count(Feed.id)))).scalar_one())
+    total_entries = int((await session.execute(select(func.count(Entry.id)))).scalar_one())
+
+    snap_rows = list(
+        (
+            await session.execute(
+                select(DashboardSnapshot.status, func.count(DashboardSnapshot.id)).group_by(
+                    DashboardSnapshot.status
+                )
+            )
+        ).all()
+    )
+    arch_rows = list(
+        (
+            await session.execute(
+                select(EntryArchive.status, func.count(EntryArchive.id)).group_by(
+                    EntryArchive.status
+                )
+            )
+        ).all()
+    )
+
+    sub_counts = {
+        feed_id: int(count)
+        for feed_id, count in (
+            await session.execute(
+                select(Subscription.feed_id, func.count(Subscription.id)).group_by(
+                    Subscription.feed_id
+                )
+            )
+        ).all()
+    }
+    entry_counts = {
+        feed_id: int(count)
+        for feed_id, count in (
+            await session.execute(
+                select(Entry.feed_id, func.count(Entry.id)).group_by(Entry.feed_id)
+            )
+        ).all()
+    }
+
+    all_feeds = list((await session.execute(select(Feed))).scalars().all())
+    all_feeds.sort(
+        key=lambda f: (
+            -f.failure_count,
+            0 if f.next_fetch_at <= now else 1,
+            f.last_fetched_at.timestamp() if f.last_fetched_at else 0.0,
+        )
+    )
+
+    feed_items = [
+        FeedHealthItem(
+            id=f.id,
+            url=f.url,
+            title=f.title,
+            subscriber_count=sub_counts.get(f.id, 0),
+            entry_count=entry_counts.get(f.id, 0),
+            failure_count=f.failure_count,
+            last_fetched_at=f.last_fetched_at,
+            next_fetch_at=f.next_fetch_at,
+            is_due=f.next_fetch_at <= now,
+        )
+        for f in all_feeds
+    ]
+
+    return AdminDiagnosticsResponse(
+        database_dialect=dialect,
+        total_users=total_users,
+        total_feeds=total_feeds,
+        total_entries=total_entries,
+        failing_feeds_count=sum(1 for f in feed_items if f.failure_count > 0),
+        due_feeds_count=sum(1 for f in feed_items if f.is_due),
+        snapshots=_summarize_job_statuses(snap_rows),
+        archives=_summarize_job_statuses(arch_rows),
+        feeds=feed_items,
+    )
+
+
+@router.post("/feeds/{feed_id}/reset-backoff", response_model=FeedHealthItem)
+async def reset_feed_backoff(
+    feed_id: UUID,
+    _admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db_session),
+) -> FeedHealthItem:
+    """Clear a feed's exponential failure backoff and schedule it for immediate worker polling."""
+    feed = await session.get(Feed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feed not found.")
+
+    now = utcnow()
+    feed.failure_count = 0
+    feed.next_fetch_at = now
+    await session.commit()
+    await session.refresh(feed)
+
+    sub_count = int(
+        (
+            await session.execute(
+                select(func.count(Subscription.id)).where(Subscription.feed_id == feed.id)
+            )
+        ).scalar_one()
+    )
+    entry_count = int(
+        (
+            await session.execute(select(func.count(Entry.id)).where(Entry.feed_id == feed.id))
+        ).scalar_one()
+    )
+
+    return FeedHealthItem(
+        id=feed.id,
+        url=feed.url,
+        title=feed.title,
+        subscriber_count=sub_count,
+        entry_count=entry_count,
+        failure_count=feed.failure_count,
+        last_fetched_at=feed.last_fetched_at,
+        next_fetch_at=feed.next_fetch_at,
+        is_due=True,
+    )
