@@ -23,6 +23,7 @@ import {
 } from "@/api";
 import { AdminLoginView } from "@/components/AdminLoginView";
 import { AdminView } from "@/components/AdminView";
+import { BrandLogo } from "@/components/BrandLogo";
 import { ChatView } from "@/components/ChatView";
 import { DashboardsView } from "@/components/DashboardsView";
 import { FeedsView } from "@/components/FeedsView";
@@ -188,12 +189,12 @@ export function App() {
       {/* Sidebar */}
       <aside className="flex w-full shrink-0 flex-col border-b bg-sidebar text-sidebar-foreground md:w-64 md:border-r md:border-b-0">
         <div className="flex h-14 items-center justify-between px-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Rss className="size-4" />
-            </div>
-            <div>
-              <span className="text-sm font-semibold tracking-tight">UlakRSS</span>
+          <div className="flex items-center gap-2">
+            <BrandLogo variant="mark" className="size-8 shrink-0" />
+            <div className="flex items-center">
+              <span className="text-sm font-bold tracking-tight">
+                Ulak<span className="text-[#FA5A05]">RSS</span>
+              </span>
               <Badge variant="outline" className="ml-2 text-[10px]">
                 0.1.0-alpha
               </Badge>

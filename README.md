@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo.png" />
+    <img alt="UlakRSS" src="docs/assets/logo.png" width="220" />
+  </picture>
+</p>
+
 # UlakRSS
 
 Self-hostable, multi-user RSS reader and AI-powered news intelligence hub with OIDC auth, customizable Smart Dashboards, native MCP server, and PDF archiving. Built with Python 3.12+, FastAPI, SQLAlchemy 2.0 (SQLite & PostgreSQL), and ready for Docker & Kubernetes.

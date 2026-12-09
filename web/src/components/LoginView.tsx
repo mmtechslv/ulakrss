@@ -1,6 +1,7 @@
-import { KeyRound, LogIn, Rss } from "lucide-react";
+import { KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { BrandLogo } from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -36,11 +37,9 @@ export function LoginView({ onPatLogin, error }: LoginViewProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
       <Card className="w-full max-w-md shadow-sm">
-        <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-            <Rss className="size-5" />
-          </div>
-          <CardTitle className="text-2xl tracking-tight">UlakRSS</CardTitle>
+        <CardHeader className="space-y-3 text-center">
+          <BrandLogo variant="full" className="mx-auto h-24 w-auto" />
+          <CardTitle className="sr-only">UlakRSS</CardTitle>
           <CardDescription>
             Self-hostable RSS reader &amp; AI-powered news intelligence hub
           </CardDescription>

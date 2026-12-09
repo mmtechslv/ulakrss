@@ -1,6 +1,7 @@
-import { ArrowLeft, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ShieldAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { BrandLogo } from "@/components/BrandLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,10 +43,8 @@ export function AdminLoginView({
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
       <Card className="w-full max-w-md shadow-sm">
-        <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-            <ShieldCheck className="size-5" />
-          </div>
+        <CardHeader className="space-y-2.5 text-center">
+          <BrandLogo variant="mark" className="mx-auto size-14" />
           <div className="flex justify-center">
             <Badge variant="outline" className="text-[11px]">
               IP-Restricted · Main Admin Only
