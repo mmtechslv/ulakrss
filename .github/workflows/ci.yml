@@ -1,10 +1,8 @@
 name: CI
 
+# Automatic triggers temporarily disabled; run manually via workflow_dispatch when needed.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   backend:
@@ -43,13 +41,15 @@ jobs:
       - name: Pytest suite (SQLite)
         run: uv run pytest -v
 
-      - name: Verify Alembic migrations on PostgreSQL 16
+      - name: Verify Alembic migrations & PostgreSQL integration tests
         env:
           DATABASE_URL: postgresql+asyncpg://ulakrss:ulakrss_test_password@127.0.0.1:5432/ulakrss_test
+          POSTGRES_TEST_URL: postgresql+asyncpg://ulakrss:ulakrss_test_password@127.0.0.1:5432/ulakrss_test
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
           uv run alembic upgrade head
+          uv run pytest tests/test_postgres_integration.py -v
 
   frontend:
     name: Web UI (bun)

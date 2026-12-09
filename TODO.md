@@ -26,7 +26,7 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 - [x] OPML subscription import & export endpoints (`POST /api/v1/subscriptions/import/opml`, `GET /api/v1/subscriptions/export/opml`)
 - [x] Feed URL auto-discovery from site HTML (`<link rel="alternate" type="application/rss+xml|atom+xml">`) via SSRF-safe fetch
 - [x] Bulk mark-as-read endpoint (by feed, category, or all entries)
-- [ ] PostgreSQL integration tests verifying `asyncpg`, `FOR UPDATE SKIP LOCKED`, and `PostgresSearch` (`tsvector` + GIN)
+- [x] PostgreSQL integration tests verifying `asyncpg`, `FOR UPDATE SKIP LOCKED`, and `PostgresSearch` (`tsvector` + GIN) (`tests/test_postgres_integration.py`)
 
 ---
 
