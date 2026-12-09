@@ -57,6 +57,9 @@ config:
   workerPollIntervalSeconds: 30
   feedDefaultRefreshMinutes: 15
   archiveGlobalAutoEnabled: false
+  adminUsername: ""
+  adminLoginAllowedIps: "127.0.0.1/32,::1/128"
+  trustedProxyIps: ""
 
 # Secrets can be supplied via an existing Kubernetes Secret or inline values.
 secrets:
@@ -66,6 +69,7 @@ secrets:
   databaseUrl: ""
   encryptionKey: ""
   oidcClientSecret: ""
+  adminPassword: ""
 
 # Optional PostgreSQL Bitnami subchart (recommended when not using an external managed DB)
 postgresql:

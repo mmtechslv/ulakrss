@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 
 class UserRead(BaseModel):
@@ -15,6 +15,7 @@ class UserRead(BaseModel):
     email: str | None = None
     display_name: str | None = None
     role: str
+    last_login_at: datetime | None = None
     created_at: datetime
 
 
@@ -64,3 +65,27 @@ class MobileTokenPairResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserRead
+
+
+class AdminLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=255)
+    password: SecretStr = Field(min_length=1, max_length=512)
+
+
+class AdminUserRead(BaseModel):
+    id: UUID
+    oidc_issuer: str
+    email: str | None = None
+    display_name: str | None = None
+    role: str
+    has_logged_in: bool
+    last_login_at: datetime | None = None
+    created_at: datetime
+
+
+class AdminUserListResponse(BaseModel):
+    users: list[AdminUserRead]
+    delegated_admin_id: UUID | None = None
+    max_delegated_admins: int = 1

@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from ulakrss.api.v1 import (
+    admin,
     ai_configs,
     archives,
     auth,
@@ -16,6 +17,7 @@ from ulakrss.api.v1 import (
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health.router)
 api_v1_router.include_router(auth.router)
+api_v1_router.include_router(admin.router)
 api_v1_router.include_router(subscriptions.router)
 api_v1_router.include_router(entries.router)
 api_v1_router.include_router(archives.router)

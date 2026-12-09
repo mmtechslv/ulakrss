@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -59,7 +60,12 @@ def create_app(
         Path.cwd() / "web" / "dist",
         Path(__file__).resolve().parents[2] / "web" / "dist",
     ):
-        if (candidate / "index.html").is_file():
+        index_html = candidate / "index.html"
+        if index_html.is_file():
+            @application.get("/admin/login", include_in_schema=False)
+            async def _admin_login_spa(_index: Path = index_html) -> FileResponse:
+                return FileResponse(_index)
+
             application.mount("/", StaticFiles(directory=str(candidate), html=True), name="web")
             break
 

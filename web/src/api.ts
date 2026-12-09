@@ -7,7 +7,25 @@ export interface User {
   email: string | null;
   display_name: string | null;
   role: string;
+  last_login_at: string | null;
   created_at: string;
+}
+
+export interface AdminUser {
+  id: string;
+  oidc_issuer: string;
+  email: string | null;
+  display_name: string | null;
+  role: string;
+  has_logged_in: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface AdminUserList {
+  users: AdminUser[];
+  delegated_admin_id: string | null;
+  max_delegated_admins: number;
 }
 
 export interface Feed {
@@ -211,6 +229,29 @@ export class UlakClient {
 
   logout(): Promise<void> {
     return this.request<void>("/api/v1/auth/logout", { method: "POST" });
+  }
+
+  adminLogin(username: string, password: string): Promise<User> {
+    return this.request<User>("/api/v1/admin/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  listAdminUsers(): Promise<AdminUserList> {
+    return this.request<AdminUserList>("/api/v1/admin/users");
+  }
+
+  delegateAdmin(userId: string): Promise<AdminUser> {
+    return this.request<AdminUser>(`/api/v1/admin/users/${userId}/delegate-admin`, {
+      method: "POST",
+    });
+  }
+
+  revokeDelegatedAdmin(userId: string): Promise<AdminUser> {
+    return this.request<AdminUser>(`/api/v1/admin/users/${userId}/delegate-admin`, {
+      method: "DELETE",
+    });
   }
 
   listSubscriptions(): Promise<Subscription[]> {

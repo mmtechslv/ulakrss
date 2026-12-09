@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     jwt_access_ttl_seconds: int = 900  # 15 minutes
     refresh_token_ttl_seconds: int = 60 * 60 * 24 * 30  # 30 days
 
+    # Local Main-Admin Sign-In (separate endpoint + IP allowlist)
+    admin_username: str | None = None
+    admin_password: SecretStr | None = None
+    admin_login_allowed_ips: str = "127.0.0.1/32,::1/128"
+    trusted_proxy_ips: str = ""
+
     # Worker & Polite Feed Polling Configuration
     worker_poll_interval_seconds: int = 30
     feed_default_refresh_minutes: int = 15
@@ -90,6 +96,22 @@ class Settings(BaseSettings):
             for item in self.mobile_oidc_redirect_uris.split(",")
             if item.strip()
         }
+
+    @property
+    def admin_allowed_ip_entries(self) -> list[str]:
+        return [
+            item.strip()
+            for item in self.admin_login_allowed_ips.split(",")
+            if item.strip()
+        ]
+
+    @property
+    def trusted_proxy_ip_entries(self) -> list[str]:
+        return [
+            item.strip()
+            for item in self.trusted_proxy_ips.split(",")
+            if item.strip()
+        ]
 
 
 @lru_cache(maxsize=1)

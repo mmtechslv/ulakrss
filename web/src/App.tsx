@@ -6,6 +6,7 @@ import {
   Moon,
   Rss,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
@@ -20,6 +21,8 @@ import {
   type Subscription,
   type User,
 } from "@/api";
+import { AdminLoginView } from "@/components/AdminLoginView";
+import { AdminView } from "@/components/AdminView";
 import { ChatView } from "@/components/ChatView";
 import { DashboardsView } from "@/components/DashboardsView";
 import { FeedsView } from "@/components/FeedsView";
@@ -31,12 +34,15 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-type NavTab = "dashboards" | "reader" | "chat" | "feeds" | "settings";
+type NavTab = "dashboards" | "reader" | "chat" | "feeds" | "settings" | "admin";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isAdminLoginRoute, setIsAdminLoginRoute] = useState<boolean>(
+    () => window.location.pathname === "/admin/login",
+  );
   const [activeTab, setActiveTab] = useState<NavTab>("reader");
   const [dark, setDark] = useState<boolean>(() => {
     const stored = localStorage.getItem("ulakrss_theme");
@@ -116,6 +122,21 @@ export function App() {
     }
   }
 
+  async function handleAdminLogin(username: string, password: string) {
+    try {
+      const me = await apiClient.adminLogin(username, password);
+      setAuthError(null);
+      setUser(me);
+      if (window.location.pathname === "/admin/login") {
+        window.history.replaceState({}, "", "/");
+        setIsAdminLoginRoute(false);
+      }
+      await loadWorkspace();
+    } catch (err) {
+      setAuthError((err as Error).message);
+    }
+  }
+
   async function handleLogout() {
     try {
       await apiClient.logout();
@@ -136,15 +157,30 @@ export function App() {
   }
 
   if (!user) {
+    if (isAdminLoginRoute) {
+      return (
+        <AdminLoginView
+          onAdminLogin={handleAdminLogin}
+          onBackToRegularLogin={() => {
+            window.history.replaceState({}, "", "/");
+            setIsAdminLoginRoute(false);
+            setAuthError(null);
+          }}
+          error={authError}
+        />
+      );
+    }
     return <LoginView onPatLogin={handlePatLogin} error={authError} />;
   }
 
+  const isAdmin = user.role === "main_admin" || user.role === "admin";
   const navItems: Array<{ id: NavTab; label: string; icon: typeof Rss; count?: number }> = [
     { id: "dashboards", label: "Smart Dashboards", icon: LayoutDashboard, count: dashboards.length },
     { id: "reader", label: "Reader", icon: BookOpen, count: stats.total_unread },
     { id: "chat", label: "Agent Chat", icon: MessageSquare },
     { id: "feeds", label: "Feeds & OPML", icon: Rss, count: subscriptions.length },
     { id: "settings", label: "Settings", icon: Settings },
+    ...(isAdmin ? [{ id: "admin" as NavTab, label: "Admin", icon: ShieldCheck }] : []),
   ];
 
   return (
@@ -268,6 +304,9 @@ export function App() {
             onReload={loadWorkspace}
             onNotice={setNotice}
           />
+        )}
+        {activeTab === "admin" && isAdmin && (
+          <AdminView currentUser={user} onNotice={setNotice} />
         )}
       </main>
     </div>
