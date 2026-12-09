@@ -16,6 +16,7 @@ from ulakrss.config import Settings, get_settings
 from ulakrss.core.ssrf import ResponseTooLargeError, SSRFBlockedError, validate_url
 from ulakrss.db.models import Feed, Subscription, utcnow
 from ulakrss.db.session import get_db_session
+from ulakrss.repositories.jobs import claim_feed_for_manual_refresh
 from ulakrss.schemas.feeds import (
     DiscoveredFeedRead,
     FeedDiscoverRequest,
@@ -338,7 +339,28 @@ async def refresh_subscription_feed(
             detail="Subscription not found.",
         )
 
-    result = await poller(session, sub.feed, settings)
+    claimed_feed, skip_status, skip_error = await claim_feed_for_manual_refresh(
+        session, sub.feed_id
+    )
+    if claimed_feed is None:
+        return FeedRefreshResponse(
+            feed_id=sub.feed_id,
+            status=skip_status or "error",
+            new_entries=0,
+            http_status=None,
+            error=skip_error,
+        )
+
+    try:
+        result = await poller(session, claimed_feed, settings)
+    except Exception:
+        await session.rollback()
+        fresh = await session.get(Feed, sub.feed_id)
+        if fresh is not None:
+            fresh.fetch_locked_until = None
+            await session.commit()
+        raise
+
     return FeedRefreshResponse(
         feed_id=sub.feed_id,
         status=result.status,

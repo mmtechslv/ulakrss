@@ -41,11 +41,13 @@ from ulakrss.db.models import (
 from ulakrss.db.session import DatabaseManager
 from ulakrss.repositories.jobs import (
     claim_due_feeds,
+    claim_feed_for_manual_refresh,
     claim_pending_archives,
     claim_pending_snapshots,
 )
 from ulakrss.repositories.search import PostgresSearch, get_search_repository
 from ulakrss.schemas.auth import MobileRefreshRequest
+from ulakrss.services.ai.dashboards import enqueue_due_scheduled_dashboards
 
 POSTGRES_TEST_URL = os.getenv("POSTGRES_TEST_URL", "").strip()
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -404,3 +406,71 @@ async def test_postgres_mobile_refresh_rotation_atomic_and_concurrent_logout(
             .all()
         )
         assert active_2 == []
+
+
+async def test_postgres_concurrent_manual_refresh_and_scheduled_dedup(
+    pg_db: DatabaseManager,
+) -> None:
+    """Verify PostgreSQL shared-feed claim lock and unique scheduled snapshot deduplication."""
+    now = datetime.now(UTC).replace(minute=10, second=0, microsecond=0)
+
+    async with pg_db.session_factory() as seed_session:
+        user = User(oidc_issuer="https://idp.example.com", oidc_sub="pg-rel-user")
+        feed = Feed(
+            url="https://pg-shared-refresh.example.com/rss.xml",
+            next_fetch_at=now - timedelta(minutes=5),
+        )
+        seed_session.add_all([user, feed])
+        await seed_session.flush()
+
+        dash = Dashboard(
+            user_id=user.id,
+            title="HourlyPG",
+            prompt="Summarize",
+            auto_schedule_enabled=True,
+            schedule_cron="0 * * * *",
+            created_at=now - timedelta(hours=3),
+        )
+        seed_session.add(dash)
+        await seed_session.commit()
+        feed_id = feed.id
+        dash_id = dash.id
+
+    # 1. Concurrent manual refresh claims on the same shared feed -> strictly 1 succeeds.
+    async def _claim_manual() -> str:
+        async with pg_db.session_factory() as s:
+            claimed, skip_status, _ = await claim_feed_for_manual_refresh(s, feed_id, now=now)
+            return "claimed" if claimed is not None else (skip_status or "error")
+
+    m1, m2 = await asyncio.gather(_claim_manual(), _claim_manual())
+    assert sorted([m1, m2]) == ["claimed", "in_progress"]
+
+    # Worker claim_due_feeds must also respect the active manual fetch lock.
+    async with pg_db.session_factory() as worker_session:
+        due = await claim_due_feeds(worker_session, limit=10, now=now)
+        assert [f.id for f in due if f.id == feed_id] == []
+
+    # 2. Concurrent scheduled dashboard runs for the same cron tick -> strictly 1 row created.
+    async def _run_sched(run_at: datetime) -> int:
+        async with pg_db.session_factory() as s:
+            created = await enqueue_due_scheduled_dashboards(s, now=run_at)
+            return len(created)
+
+    c1, c2 = await asyncio.gather(_run_sched(now), _run_sched(now))
+    assert c1 + c2 == 1
+
+    async with pg_db.session_factory() as verify_session:
+        snaps = list(
+            (
+                await verify_session.execute(
+                    select(DashboardSnapshot).where(DashboardSnapshot.dashboard_id == dash_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(snaps) == 1
+
+    # Advancing 1 hour to the next cron tick creates a 2nd scheduled snapshot.
+    c3 = await _run_sched(now + timedelta(hours=1))
+    assert c3 == 1

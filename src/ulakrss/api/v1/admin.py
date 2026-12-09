@@ -372,6 +372,7 @@ async def reset_feed_backoff(
     now = utcnow()
     feed.failure_count = 0
     feed.next_fetch_at = now
+    feed.fetch_locked_until = None
     await session.commit()
     await session.refresh(feed)
 

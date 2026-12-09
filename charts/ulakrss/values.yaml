@@ -127,3 +127,11 @@ securityContext:
   capabilities:
     drop:
       - ALL
+
+# Optional default-deny egress isolation (enable when cluster CNI supports NetworkPolicy)
+networkPolicy:
+  enabled: false
+  dnsNamespace: kube-system
+  allowPublicWebEgress: true
+  # Additional egress rules for external PostgreSQL, Authentik/OIDC, S3, or private LLM hosts.
+  extraEgressRules: []

@@ -106,6 +106,7 @@ def upgrade() -> None:
         sa.Column("last_modified", sa.String(length=128), nullable=True),
         sa.Column("last_fetched_at", UTCDateTime(), nullable=True),
         sa.Column("next_fetch_at", UTCDateTime(), nullable=False),
+        sa.Column("fetch_locked_until", UTCDateTime(), nullable=True),
         sa.Column("failure_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_feeds"),
@@ -209,8 +210,12 @@ def upgrade() -> None:
         sa.Column("dashboard_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("period_start", UTCDateTime(), nullable=False),
         sa.Column("period_end", UTCDateTime(), nullable=False),
+        sa.Column("scheduled_for", UTCDateTime(), nullable=True),
         sa.Column("trigger_type", sa.String(length=32), nullable=False, server_default="on_demand"),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="pending"),
+        sa.Column("claim_token", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("claimed_at", UTCDateTime(), nullable=True),
+        sa.Column("lease_expires_at", UTCDateTime(), nullable=True),
         sa.Column("content_json", JSONBVariant, nullable=True),
         sa.Column("source_entry_ids", JSONBVariant, nullable=True),
         sa.Column("model_used", sa.String(length=128), nullable=True),
@@ -223,6 +228,11 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_dashboard_snapshots"),
+        sa.UniqueConstraint(
+            "dashboard_id",
+            "scheduled_for",
+            name="uq_dashboard_snapshots_dashboard_scheduled_for",
+        ),
     )
     op.create_index(
         "ix_dashboard_snapshots_dashboard_id",
@@ -234,6 +244,12 @@ def upgrade() -> None:
         "ix_dashboard_snapshots_status_created",
         "dashboard_snapshots",
         ["status", "created_at"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_dashboard_snapshots_status_lease",
+        "dashboard_snapshots",
+        ["status", "lease_expires_at"],
         unique=False,
     )
 
@@ -249,6 +265,9 @@ def upgrade() -> None:
         sa.Column("storage_key", sa.String(length=1024), nullable=True),
         sa.Column("file_size_bytes", sa.Integer(), nullable=True),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="pending"),
+        sa.Column("claim_token", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("claimed_at", UTCDateTime(), nullable=True),
+        sa.Column("lease_expires_at", UTCDateTime(), nullable=True),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.ForeignKeyConstraint(
             ["entry_id"],
@@ -260,6 +279,12 @@ def upgrade() -> None:
         sa.UniqueConstraint("entry_id", "format", name="uq_entry_archives_entry_format"),
     )
     op.create_index("ix_entry_archives_entry_id", "entry_archives", ["entry_id"], unique=False)
+    op.create_index(
+        "ix_entry_archives_status_lease",
+        "entry_archives",
+        ["status", "lease_expires_at"],
+        unique=False,
+    )
 
     # 5. Dialect-specific Full-Text Search (Rule 4 from docs/SPEC.md)
     dialect_name = op.get_bind().dialect.name

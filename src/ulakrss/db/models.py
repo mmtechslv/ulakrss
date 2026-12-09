@@ -141,6 +141,7 @@ class Feed(Base):
     last_modified: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     next_fetch_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    fetch_locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
@@ -248,7 +249,15 @@ class Dashboard(Base):
 
 class DashboardSnapshot(Base):
     __tablename__ = "dashboard_snapshots"
-    __table_args__ = (Index("ix_dashboard_snapshots_status_created", "status", "created_at"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "dashboard_id",
+            "scheduled_for",
+            name="uq_dashboard_snapshots_dashboard_scheduled_for",
+        ),
+        Index("ix_dashboard_snapshots_status_created", "status", "created_at"),
+        Index("ix_dashboard_snapshots_status_lease", "status", "lease_expires_at"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     dashboard_id: Mapped[UUID] = mapped_column(
@@ -259,8 +268,12 @@ class DashboardSnapshot(Base):
     )
     period_start: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     period_end: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     trigger_type: Mapped[str] = mapped_column(String(32), nullable=False, default="on_demand")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    claim_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     content_json: Mapped[dict[str, Any] | None] = mapped_column(JSONBVariant, nullable=True)
     source_entry_ids: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True)
     model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -279,6 +292,7 @@ class EntryArchive(Base):
     __tablename__ = "entry_archives"
     __table_args__ = (
         UniqueConstraint("entry_id", "format", name="uq_entry_archives_entry_format"),
+        Index("ix_entry_archives_status_lease", "status", "lease_expires_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -290,6 +304,9 @@ class EntryArchive(Base):
     storage_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     file_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    claim_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
     entry: Mapped["Entry"] = relationship(back_populates="archives")
