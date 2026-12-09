@@ -265,6 +265,29 @@ async def get_snapshot(
     return DashboardSnapshotRead.model_validate(snapshot)
 
 
+@router.delete("/snapshots/{snapshot_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_snapshot(
+    snapshot_id: UUID,
+    auth: AuthContext = Depends(require_scope("ai:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    """Delete a dashboard snapshot owned by the authenticated user."""
+    stmt = (
+        select(DashboardSnapshot)
+        .join(Dashboard, Dashboard.id == DashboardSnapshot.dashboard_id)
+        .where(
+            DashboardSnapshot.id == snapshot_id,
+            Dashboard.user_id == auth.user.id,
+        )
+    )
+    snapshot = (await session.execute(stmt)).scalar_one_or_none()
+    if snapshot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Snapshot not found.")
+
+    await session.delete(snapshot)
+    await session.commit()
+
+
 @router.get("/snapshots/{snapshot_id}/stream")
 async def stream_snapshot_progress(
     snapshot_id: UUID,

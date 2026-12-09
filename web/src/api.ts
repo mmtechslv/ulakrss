@@ -112,6 +112,7 @@ export interface DashboardSnapshot {
   status: string;
   content_json: DashboardDigest | null;
   model_used: string | null;
+  token_usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null;
   created_at: string;
 }
 
@@ -121,6 +122,13 @@ export interface AIConfig {
   model_name: string;
   base_url: string | null;
   has_api_key: boolean;
+}
+
+export interface AIConfigTestResult {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  error: string | null;
 }
 
 export interface APIToken {
@@ -315,6 +323,7 @@ export class UlakClient {
   createDashboard(payload: {
     title: string;
     prompt: string;
+    feed_ids?: string[] | null;
     timeframe_days: number;
     auto_schedule_enabled?: boolean;
     schedule_cron?: string | null;
@@ -322,6 +331,24 @@ export class UlakClient {
   }): Promise<Dashboard> {
     return this.request<Dashboard>("/api/v1/dashboards", {
       method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateDashboard(
+    id: string,
+    payload: {
+      title?: string;
+      prompt?: string;
+      feed_ids?: string[] | null;
+      timeframe_days?: number;
+      auto_schedule_enabled?: boolean;
+      schedule_cron?: string | null;
+      max_archived_snapshots?: number | null;
+    },
+  ): Promise<Dashboard> {
+    return this.request<Dashboard>(`/api/v1/dashboards/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     });
   }
@@ -336,6 +363,10 @@ export class UlakClient {
 
   listSnapshots(dashboardId: string): Promise<CursorPage<DashboardSnapshot>> {
     return this.request(`/api/v1/dashboards/${dashboardId}/snapshots?limit=25`);
+  }
+
+  deleteSnapshot(snapshotId: string): Promise<void> {
+    return this.request<void>(`/api/v1/snapshots/${snapshotId}`, { method: "DELETE" });
   }
 
   listAIConfigs(): Promise<AIConfig[]> {
@@ -356,6 +387,12 @@ export class UlakClient {
 
   deleteAIConfig(id: string): Promise<void> {
     return this.request<void>(`/api/v1/ai-configs/${id}`, { method: "DELETE" });
+  }
+
+  testAIConfig(id: string): Promise<AIConfigTestResult> {
+    return this.request<AIConfigTestResult>(`/api/v1/ai-configs/${id}/test`, {
+      method: "POST",
+    });
   }
 
   listTokens(): Promise<APIToken[]> {
