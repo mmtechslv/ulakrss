@@ -52,6 +52,15 @@ class AIConfigRead(BaseModel):
     updated_at: datetime
 
 
+class AIConfigTestResponse(BaseModel):
+    """Result of testing connectivity to a configured BYOK LLM provider."""
+
+    ok: bool
+    model: str
+    latency_ms: int
+    error: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Structured LLM Dashboard Digest Output (docs/SPEC.md Section 6)
 # ---------------------------------------------------------------------------

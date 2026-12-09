@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -72,6 +73,11 @@ class LLMClient(Protocol):
         *,
         messages: list[dict[str, str]],
     ) -> AsyncIterator[str]: ...
+
+    async def test_connection(
+        self,
+        config: ResolvedLLMConfig,
+    ) -> tuple[bool, int, str | None]: ...
 
 
 class LiteLLMClient:
@@ -161,3 +167,28 @@ class LiteLLMClient:
             content = getattr(delta, "content", None) if delta is not None else None
             if content:
                 yield str(content)
+
+    async def test_connection(
+        self,
+        config: ResolvedLLMConfig,
+    ) -> tuple[bool, int, str | None]:
+        """Run a minimal completion to verify provider credentials and reachability."""
+        kwargs: dict[str, Any] = {
+            "model": config.litellm_model,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+            "max_tokens": 8,
+            "temperature": 0.0,
+        }
+        if config.api_key:
+            kwargs["api_key"] = config.api_key
+        if config.base_url:
+            kwargs["api_base"] = config.base_url
+
+        start = time.perf_counter()
+        try:
+            await litellm.acompletion(**kwargs)
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return False, elapsed_ms, f"{type(exc).__name__}"
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        return True, elapsed_ms, None

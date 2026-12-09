@@ -13,9 +13,16 @@ from ulakrss.config import Settings, get_settings
 from ulakrss.core.security import SecretBox, SecurityConfigError
 from ulakrss.db.models import UserAIConfig, utcnow
 from ulakrss.db.session import get_db_session
-from ulakrss.schemas.ai import AIConfigCreate, AIConfigRead, AIConfigUpdate
+from ulakrss.schemas.ai import AIConfigCreate, AIConfigRead, AIConfigTestResponse, AIConfigUpdate
+from ulakrss.services.ai.dashboards import resolve_user_ai_config
+from ulakrss.services.ai.llm import LiteLLMClient, LLMClient
 
 router = APIRouter(prefix="/ai-configs", tags=["ai-configs"])
+
+
+def get_ai_config_llm_client() -> LLMClient:
+    """FastAPI dependency returning the LLMClient for connection testing."""
+    return LiteLLMClient()
 
 
 def _to_read(cfg: UserAIConfig) -> AIConfigRead:
@@ -140,3 +147,42 @@ async def delete_ai_config(
 
     await session.delete(cfg)
     await session.commit()
+
+
+@router.post("/{config_id}/test", response_model=AIConfigTestResponse)
+async def test_ai_config(
+    config_id: UUID,
+    auth: AuthContext = Depends(require_scope("ai:write")),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    llm_client: LLMClient = Depends(get_ai_config_llm_client),
+) -> AIConfigTestResponse:
+    """Verify connectivity and credentials for a saved BYOK AI provider config."""
+    stmt = select(UserAIConfig).where(
+        UserAIConfig.id == config_id,
+        UserAIConfig.user_id == auth.user.id,
+    )
+    cfg = (await session.execute(stmt)).scalar_one_or_none()
+    if cfg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AI config not found.")
+
+    try:
+        resolved = await resolve_user_ai_config(
+            session,
+            user_id=auth.user.id,
+            settings=settings,
+            ai_config_id=config_id,
+        )
+    except SecurityConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    ok, latency_ms, error = await llm_client.test_connection(resolved)
+    return AIConfigTestResponse(
+        ok=ok,
+        model=resolved.litellm_model,
+        latency_ms=latency_ms,
+        error=error,
+    )

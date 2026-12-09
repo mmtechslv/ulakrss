@@ -239,6 +239,7 @@ export function App() {
         {activeTab === "dashboards" && (
           <DashboardsView
             dashboards={dashboards}
+            subscriptions={subscriptions}
             onReload={loadWorkspace}
             onNotice={setNotice}
           />
