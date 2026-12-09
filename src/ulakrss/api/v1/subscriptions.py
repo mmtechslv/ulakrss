@@ -12,12 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ulakrss.auth.dependencies import AuthContext, require_scope
+from ulakrss.config import Settings, get_settings
 from ulakrss.core.ssrf import ResponseTooLargeError, SSRFBlockedError, validate_url
 from ulakrss.db.models import Feed, Subscription, utcnow
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.feeds import (
     DiscoveredFeedRead,
     FeedDiscoverRequest,
+    FeedRefreshResponse,
     OPMLImportRequest,
     OPMLImportResponse,
     SubscriptionCreate,
@@ -26,11 +28,13 @@ from ulakrss.schemas.feeds import (
 )
 from ulakrss.services.discovery import DiscoveredFeed, discover_feeds_from_url
 from ulakrss.services.opml import OPMLParseError, export_opml, parse_opml
+from ulakrss.services.poller import PollResult, poll_feed
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 
 URLValidator = Callable[[str], Awaitable[list[str]]]
 FeedDiscoverer = Callable[[str], Awaitable[list[DiscoveredFeed]]]
+FeedPoller = Callable[[AsyncSession, Feed, Settings], Awaitable[PollResult]]
 
 
 def get_url_validator() -> URLValidator:
@@ -41,6 +45,19 @@ def get_url_validator() -> URLValidator:
 def get_feed_discoverer() -> FeedDiscoverer:
     """FastAPI dependency returning the SSRF-safe feed discoverer (overrideable in tests)."""
     return discover_feeds_from_url
+
+
+async def _default_feed_poller(
+    session: AsyncSession,
+    feed: Feed,
+    settings: Settings,
+) -> PollResult:
+    return await poll_feed(session, feed, settings=settings)
+
+
+def get_feed_poller() -> FeedPoller:
+    """FastAPI dependency returning the polite SSRF-safe feed poller (overrideable in tests)."""
+    return _default_feed_poller
 
 
 @router.get("", response_model=list[SubscriptionRead])
@@ -295,3 +312,37 @@ async def delete_subscription(
 
     await session.delete(sub)
     await session.commit()
+
+
+@router.post("/{subscription_id}/refresh", response_model=FeedRefreshResponse)
+async def refresh_subscription_feed(
+    subscription_id: UUID,
+    auth: AuthContext = Depends(require_scope("feeds:write")),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    poller: FeedPoller = Depends(get_feed_poller),
+) -> FeedRefreshResponse:
+    """Trigger an immediate polite, SSRF-safe poll of a subscribed feed."""
+    stmt = (
+        select(Subscription)
+        .options(selectinload(Subscription.feed))
+        .where(
+            Subscription.id == subscription_id,
+            Subscription.user_id == auth.user.id,
+        )
+    )
+    sub = (await session.execute(stmt)).scalar_one_or_none()
+    if sub is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Subscription not found.",
+        )
+
+    result = await poller(session, sub.feed, settings)
+    return FeedRefreshResponse(
+        feed_id=sub.feed_id,
+        status=result.status,
+        new_entries=result.new_entries,
+        http_status=result.http_status,
+        error=result.error,
+    )

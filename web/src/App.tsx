@@ -16,6 +16,7 @@ import {
   type APIToken,
   apiClient,
   type Dashboard,
+  type EntryStats,
   type Subscription,
   type User,
 } from "@/api";
@@ -47,6 +48,12 @@ export function App() {
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [aiConfigs, setAiConfigs] = useState<AIConfig[]>([]);
   const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [stats, setStats] = useState<EntryStats>({
+    total_unread: 0,
+    total_starred: 0,
+    unread_by_feed: {},
+    unread_by_category: {},
+  });
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,17 +61,28 @@ export function App() {
     localStorage.setItem("ulakrss_theme", dark ? "dark" : "light");
   }, [dark]);
 
+  const refreshStats = useCallback(async () => {
+    try {
+      const next = await apiClient.getEntryStats();
+      setStats(next);
+    } catch {
+      // ignore transient stats error
+    }
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
-    const [subs, dashes, configs, pats] = await Promise.all([
+    const [subs, dashes, configs, pats, entryStats] = await Promise.all([
       apiClient.listSubscriptions(),
       apiClient.listDashboards(),
       apiClient.listAIConfigs(),
       apiClient.listTokens(),
+      apiClient.getEntryStats(),
     ]);
     setSubscriptions(subs);
     setDashboards(dashes);
     setAiConfigs(configs);
     setTokens(pats);
+    setStats(entryStats);
   }, []);
 
   useEffect(() => {
@@ -123,7 +141,7 @@ export function App() {
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof Rss; count?: number }> = [
     { id: "dashboards", label: "Smart Dashboards", icon: LayoutDashboard, count: dashboards.length },
-    { id: "reader", label: "Reader", icon: BookOpen },
+    { id: "reader", label: "Reader", icon: BookOpen, count: stats.total_unread },
     { id: "chat", label: "Agent Chat", icon: MessageSquare },
     { id: "feeds", label: "Feeds & OPML", icon: Rss, count: subscriptions.length },
     { id: "settings", label: "Settings", icon: Settings },
@@ -226,12 +244,18 @@ export function App() {
           />
         )}
         {activeTab === "reader" && (
-          <ReaderView subscriptions={subscriptions} onNotice={setNotice} />
+          <ReaderView
+            subscriptions={subscriptions}
+            stats={stats}
+            onStatsChange={refreshStats}
+            onNotice={setNotice}
+          />
         )}
         {activeTab === "chat" && <ChatView onNotice={setNotice} />}
         {activeTab === "feeds" && (
           <FeedsView
             subscriptions={subscriptions}
+            unreadByFeed={stats.unread_by_feed}
             onReload={loadWorkspace}
             onNotice={setNotice}
           />

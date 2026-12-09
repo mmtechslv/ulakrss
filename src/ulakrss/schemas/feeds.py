@@ -126,3 +126,18 @@ class EntryArchiveRead(BaseModel):
     file_size_bytes: int | None = None
     status: str
     created_at: datetime
+
+
+class FeedRefreshResponse(BaseModel):
+    feed_id: UUID
+    status: str
+    new_entries: int = 0
+    http_status: int | None = None
+    error: str | None = None
+
+
+class EntryStatsRead(BaseModel):
+    total_unread: int
+    total_starred: int
+    unread_by_feed: dict[str, int] = Field(default_factory=dict)
+    unread_by_category: dict[str, int] = Field(default_factory=dict)

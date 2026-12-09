@@ -35,6 +35,21 @@ export interface DiscoveredFeed {
   content_type: string | null;
 }
 
+export interface FeedRefreshResult {
+  feed_id: string;
+  status: string;
+  new_entries: number;
+  http_status: number | null;
+  error: string | null;
+}
+
+export interface EntryStats {
+  total_unread: number;
+  total_starred: number;
+  unread_by_feed: Record<string, number>;
+  unread_by_category: Record<string, number>;
+}
+
 export interface Entry {
   id: string;
   feed_id: string;
@@ -222,6 +237,16 @@ export class UlakClient {
 
   deleteSubscription(id: string): Promise<void> {
     return this.request<void>(`/api/v1/subscriptions/${id}`, { method: "DELETE" });
+  }
+
+  refreshSubscription(id: string): Promise<FeedRefreshResult> {
+    return this.request<FeedRefreshResult>(`/api/v1/subscriptions/${id}/refresh`, {
+      method: "POST",
+    });
+  }
+
+  getEntryStats(): Promise<EntryStats> {
+    return this.request<EntryStats>("/api/v1/entries/stats");
   }
 
   discoverFeeds(url: string): Promise<DiscoveredFeed[]> {
