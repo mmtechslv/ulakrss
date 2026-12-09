@@ -20,6 +20,7 @@ class Settings(BaseSettings):
 
     app_name: str = "UlakRSS"
     app_base_url: str = "http://localhost:8000"
+    cors_allowed_origins: str = ""
     debug: bool = False
 
     # Dual-DB configuration: SQLite (default) or PostgreSQL (postgresql+asyncpg://...)
@@ -57,6 +58,7 @@ class Settings(BaseSettings):
 
     # Worker & Polite Feed Polling Configuration
     worker_poll_interval_seconds: int = 30
+    worker_stale_job_seconds: int = 900  # 15 minutes before stuck generating jobs fail
     feed_default_refresh_minutes: int = 15
     feed_max_backoff_minutes: int = 24 * 60
     feed_fetch_batch_size: int = 10
@@ -88,6 +90,10 @@ class Settings(BaseSettings):
         if self.oidc_redirect_uri:
             return self.oidc_redirect_uri
         return f"{self.app_base_url.rstrip('/')}/api/v1/auth/oidc/callback"
+
+    @property
+    def allowed_cors_origins(self) -> list[str]:
+        return [item.strip() for item in self.cors_allowed_origins.split(",") if item.strip()]
 
     @property
     def allowed_mobile_redirect_uris(self) -> set[str]:

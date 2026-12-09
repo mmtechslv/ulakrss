@@ -14,6 +14,7 @@ from ulakrss.repositories.jobs import (
     claim_due_feeds,
     claim_pending_archives,
     claim_pending_snapshots,
+    reclaim_stale_jobs,
 )
 from ulakrss.services.ai.dashboards import enqueue_due_scheduled_dashboards, generate_snapshot
 from ulakrss.services.ai.llm import LLMClient
@@ -137,6 +138,27 @@ async def run_archive_cycle(
     return processed
 
 
+async def run_reclaim_cycle(
+    db: DatabaseManager,
+    *,
+    settings: Settings | None = None,
+) -> tuple[int, int]:
+    """Fail snapshots and archives left stuck in 'generating' by crashed workers."""
+    cfg = settings or get_settings()
+    async with db.session_factory() as session:
+        reclaimed_snapshots, reclaimed_archives = await reclaim_stale_jobs(
+            session,
+            stale_after_seconds=cfg.worker_stale_job_seconds,
+        )
+    if reclaimed_snapshots or reclaimed_archives:
+        logger.warning(
+            "Reclaimed stale worker jobs: snapshots=%d archives=%d",
+            reclaimed_snapshots,
+            reclaimed_archives,
+        )
+    return reclaimed_snapshots, reclaimed_archives
+
+
 async def run_worker_forever(settings: Settings | None = None) -> None:
     """Run the background worker loop (RSS polling + AI dashboard generation) until stopped."""
     cfg = settings or get_settings()
@@ -157,6 +179,11 @@ async def run_worker_forever(settings: Settings | None = None) -> None:
     try:
         while not stop_event.is_set():
             has_backlog = False
+            try:
+                await run_reclaim_cycle(db, settings=cfg)
+            except Exception:
+                logger.exception("Unhandled error during worker stale-job reclaim cycle.")
+
             try:
                 poll_results = await run_poll_cycle(db, settings=cfg)
                 if len(poll_results) >= cfg.feed_fetch_batch_size:

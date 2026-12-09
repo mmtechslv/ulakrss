@@ -96,3 +96,48 @@ async def claim_pending_archives(
         await session.commit()
 
     return archives
+
+
+async def reclaim_stale_jobs(
+    session: AsyncSession,
+    *,
+    stale_after_seconds: int = 900,
+    now: datetime | None = None,
+) -> tuple[int, int]:
+    """Mark stuck 'generating' dashboard snapshots and PDF archives as failed after timeout.
+
+    Prevents jobs abandoned by a crashed or OOM-killed worker from blocking clients forever.
+    Returns ``(reclaimed_snapshots, reclaimed_archives)``.
+    """
+    current_time = now or utcnow()
+    cutoff = current_time - timedelta(seconds=max(1, stale_after_seconds))
+    dialect_name = session.get_bind().dialect.name
+
+    snap_stmt = select(DashboardSnapshot).where(
+        DashboardSnapshot.status == "generating",
+        DashboardSnapshot.created_at <= cutoff,
+    )
+    arch_stmt = select(EntryArchive).where(
+        EntryArchive.status == "generating",
+        EntryArchive.created_at <= cutoff,
+    )
+    if dialect_name == "postgresql":
+        snap_stmt = snap_stmt.with_for_update(skip_locked=True)
+        arch_stmt = arch_stmt.with_for_update(skip_locked=True)
+
+    stale_snapshots = list((await session.execute(snap_stmt)).scalars().all())
+    for snap in stale_snapshots:
+        snap.status = "failed"
+        if not snap.content_json:
+            snap.content_json = {
+                "error": "Timed out while generating; worker lease expired.",
+            }
+
+    stale_archives = list((await session.execute(arch_stmt)).scalars().all())
+    for archive in stale_archives:
+        archive.status = "failed"
+
+    if stale_snapshots or stale_archives:
+        await session.commit()
+
+    return len(stale_snapshots), len(stale_archives)

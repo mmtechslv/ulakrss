@@ -38,3 +38,11 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s-archives" (include "ulakrss.fullname" .) }}
 {{- end }}
 {{- end }}
+
+{{- define "ulakrss.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create }}
+{{- default (include "ulakrss.fullname" .) .Values.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}

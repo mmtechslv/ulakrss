@@ -1,0 +1,21 @@
+UlakRSS {{ .Chart.AppVersion }} has been deployed!
+
+1. Application URL:
+{{- if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
+{{- end }}
+{{- else }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ulakrss.fullname" . }} 8000:{{ .Values.service.port }}
+  Then visit http://127.0.0.1:8000
+{{- end }}
+
+2. Health & API endpoints:
+  - Liveness:  /api/v1/health/live
+  - Readiness: /api/v1/health
+  - OpenAPI:   /openapi.json
+  - MCP:       /mcp
+
+3. Archive storage mode: {{ .Values.archiveStorage.mode }}
+   Worker replicas: {{ .Values.worker.replicaCount }}
+   (Only scale worker replicas > 1 when backed by PostgreSQL.)

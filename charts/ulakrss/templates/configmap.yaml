@@ -6,12 +6,14 @@ metadata:
     {{- include "ulakrss.labels" . | nindent 4 }}
 data:
   APP_BASE_URL: {{ .Values.config.appBaseUrl | quote }}
+  CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}
   SESSION_COOKIE_SECURE: {{ .Values.config.sessionCookieSecure | quote }}
   OIDC_ISSUER_URL: {{ .Values.config.oidcIssuerUrl | quote }}
   OIDC_CLIENT_ID: {{ .Values.config.oidcClientId | quote }}
   OIDC_SCOPES: {{ .Values.config.oidcScopes | quote }}
   MOBILE_OIDC_REDIRECT_URIS: {{ .Values.config.mobileOidcRedirectUris | quote }}
   WORKER_POLL_INTERVAL_SECONDS: {{ .Values.config.workerPollIntervalSeconds | quote }}
+  WORKER_STALE_JOB_SECONDS: {{ .Values.config.workerStaleJobSeconds | quote }}
   FEED_DEFAULT_REFRESH_MINUTES: {{ .Values.config.feedDefaultRefreshMinutes | quote }}
   ARCHIVE_GLOBAL_AUTO_ENABLED: {{ .Values.config.archiveGlobalAutoEnabled | quote }}
   ADMIN_USERNAME: {{ .Values.config.adminUsername | quote }}
