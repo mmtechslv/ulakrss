@@ -175,7 +175,7 @@ async def generate_snapshot(
 ) -> DashboardSnapshot:
     """Generate a single dashboard snapshot (invoked by the background worker)."""
     cfg = settings or get_settings()
-    client = llm_client or LiteLLMClient()
+    client = llm_client or LiteLLMClient(settings=cfg)
 
     dashboard = await session.get(Dashboard, snapshot.dashboard_id)
     if dashboard is None:

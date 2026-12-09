@@ -14,10 +14,11 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ulakrss.api.v1.ai_configs import get_llm_url_validator
 from ulakrss.api.v1.subscriptions import get_url_validator
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.security import SecretBox
-from ulakrss.core.ssrf import validate_url
+from ulakrss.core.ssrf import validate_llm_base_url, validate_url
 from ulakrss.db.models import User
 from ulakrss.db.session import DatabaseManager, get_db_session
 from ulakrss.main import create_app
@@ -77,6 +78,14 @@ async def _test_url_validator(url: str) -> list[str]:
     return await validate_url(url, resolver=_public_test_resolver)
 
 
+async def _test_llm_url_validator(url: str, settings: Settings) -> list[str]:
+    return await validate_llm_base_url(
+        url,
+        allowed_private_endpoints=settings.allowed_llm_private_endpoints,
+        resolver=_public_test_resolver,
+    )
+
+
 @pytest.fixture()
 def app(test_settings: Settings, db_manager: DatabaseManager) -> FastAPI:
     application = create_app(
@@ -91,6 +100,7 @@ def app(test_settings: Settings, db_manager: DatabaseManager) -> FastAPI:
     application.dependency_overrides[get_settings] = lambda: test_settings
     application.dependency_overrides[get_db_session] = _override_session
     application.dependency_overrides[get_url_validator] = lambda: _test_url_validator
+    application.dependency_overrides[get_llm_url_validator] = lambda: _test_llm_url_validator
     return application
 
 

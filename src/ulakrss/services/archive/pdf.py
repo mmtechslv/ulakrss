@@ -6,15 +6,19 @@ import asyncio
 from collections.abc import Callable
 from html import escape
 from typing import Any, Protocol
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.ssrf import (
+    _PINNED_IPS_VAR,
     REDIRECT_STATUS_CODES,
     ResponseTooLargeError,
     SSRFBlockedError,
+    SSRFSyncHTTPTransport,
+    SyncResolverFn,
+    _normalize_host,
     validate_url_sync,
 )
 from ulakrss.db.models import Entry
@@ -40,8 +44,9 @@ def build_ssrf_safe_url_fetcher(
     user_agent: str = "UlakRSS/0.1",
     client: httpx.Client | None = None,
     validator: SyncValidator = validate_url_sync,
+    resolver: SyncResolverFn | None = None,
 ) -> Callable[..., dict[str, Any]]:
-    """Build a WeasyPrint-compatible url_fetcher blocking file:// and private/metadata IPs."""
+    """Build a WeasyPrint-compatible url_fetcher with IP-pinned outbound transport."""
 
     def _fetcher(
         url: str,
@@ -60,44 +65,61 @@ def build_ssrf_safe_url_fetcher(
         http_client = client or httpx.Client(
             timeout=httpx.Timeout(effective_timeout),
             follow_redirects=False,
+            transport=SSRFSyncHTTPTransport(resolver=resolver),
         )
 
         try:
             for _hop in range(max_redirects + 1):
                 # Explicitly blocks file://, non-http(s), loopback, RFC1918, CGNAT, metadata IPs.
-                validator(current_url)
-                with http_client.stream(
-                    "GET",
-                    current_url,
-                    headers=headers,
-                    follow_redirects=False,
-                ) as response:
-                    if response.status_code in REDIRECT_STATUS_CODES:
-                        location = response.headers.get("location")
-                        if not location:
-                            break
-                        current_url = urljoin(current_url, location)
-                        continue
+                validated_ips = (
+                    validate_url_sync(current_url, resolver=resolver)
+                    if resolver is not None and validator is validate_url_sync
+                    else validator(current_url)
+                )
+                parsed = urlsplit(current_url)
+                scheme = parsed.scheme.lower()
+                port = parsed.port or (443 if scheme == "https" else 80)
+                key = (_normalize_host(parsed.hostname or ""), port)
 
-                    response.raise_for_status()
-                    chunks: list[bytes] = []
-                    total = 0
-                    for chunk in response.iter_bytes():
-                        total += len(chunk)
-                        if total > max_bytes:
-                            raise ResponseTooLargeError(
-                                f"Archive subresource {current_url!r} exceeded {max_bytes} bytes."
-                            )
-                        chunks.append(chunk)
+                token = _PINNED_IPS_VAR.set({key: validated_ips})
+                try:
+                    with http_client.stream(
+                        "GET",
+                        current_url,
+                        headers=headers,
+                        follow_redirects=False,
+                    ) as response:
+                        if response.status_code in REDIRECT_STATUS_CODES:
+                            location = response.headers.get("location")
+                            if not location:
+                                break
+                            current_url = urljoin(current_url, location)
+                            continue
 
-                    content_type = response.headers.get("content-type", "application/octet-stream")
-                    mime_type = content_type.split(";", 1)[0].strip().lower()
-                    return {
-                        "string": b"".join(chunks),
-                        "mime_type": mime_type or "application/octet-stream",
-                        "encoding": response.encoding,
-                        "redirected_url": str(response.request.url),
-                    }
+                        response.raise_for_status()
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in response.iter_bytes():
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise ResponseTooLargeError(
+                                    f"Archive subresource {current_url!r} "
+                                    f"exceeded {max_bytes} bytes."
+                                )
+                            chunks.append(chunk)
+
+                        content_type = response.headers.get(
+                            "content-type", "application/octet-stream"
+                        )
+                        mime_type = content_type.split(";", 1)[0].strip().lower()
+                        return {
+                            "string": b"".join(chunks),
+                            "mime_type": mime_type or "application/octet-stream",
+                            "encoding": response.encoding,
+                            "redirected_url": str(response.request.url),
+                        }
+                finally:
+                    _PINNED_IPS_VAR.reset(token)
 
             raise SSRFBlockedError(f"Too many redirects (>{max_redirects}) fetching {url!r}.")
         finally:

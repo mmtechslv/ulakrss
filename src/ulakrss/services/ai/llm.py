@@ -1,4 +1,4 @@
-"""Provider-agnostic async LLM client backed by LiteLLM."""
+"""Provider-agnostic async LLM client backed by LiteLLM with outbound SSRF policy."""
 
 from __future__ import annotations
 
@@ -9,11 +9,56 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import httpx
 import litellm
 
+from ulakrss.config import Settings, get_settings
+from ulakrss.core.ssrf import (
+    _ACTIVE_ALLOWED_ENDPOINTS_VAR,
+    _ACTIVE_RESOLVER_VAR,
+    ResolverFn,
+    SSRFAsyncHTTPTransport,
+    SSRFBlockedError,
+    validate_llm_base_url,
+)
 from ulakrss.schemas.ai import DashboardDigest
 
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
+_LITELLM_SSRF_GUARD_INSTALLED = False
+
+
+def install_litellm_ssrf_transport_guard() -> None:
+    """Install an IP-pinned SSRF HTTPX transport guard into LiteLLM (idempotent)."""
+    global _LITELLM_SSRF_GUARD_INSTALLED
+    if _LITELLM_SSRF_GUARD_INSTALLED:
+        return
+
+    litellm.disable_aiohttp_transport = True
+
+    from litellm.llms.custom_httpx import http_handler
+
+    def _guarded_create_httpx_transport(
+        http2: bool = False,
+        verify: Any = True,
+        cert: Any = None,
+        limits: httpx.Limits = http_handler.DEFAULT_LIMITS,
+    ) -> SSRFAsyncHTTPTransport:
+        # Use IP-pinned SSRF transport so every provider request & redirect hop
+        # validates against active outbound policy and dials validated IPs only.
+        return SSRFAsyncHTTPTransport(
+            verify=verify,
+            cert=cert,
+            http2=http2,
+            limits=limits,
+        )
+
+    http_handler.AsyncHTTPHandler._create_httpx_transport = staticmethod(
+        _guarded_create_httpx_transport
+    )
+    cache = getattr(litellm, "in_memory_llm_clients_cache", None)
+    if cache is not None and hasattr(cache, "flush_cache"):
+        cache.flush_cache()
+    _LITELLM_SSRF_GUARD_INSTALLED = True
 
 
 class LLMServiceError(RuntimeError):
@@ -83,6 +128,30 @@ class LLMClient(Protocol):
 class LiteLLMClient:
     """Production LLM client using LiteLLM across OpenAI, Anthropic, Gemini, Ollama, vLLM."""
 
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        resolver: ResolverFn | None = None,
+    ) -> None:
+        self._settings = settings
+        self._resolver = resolver
+        install_litellm_ssrf_transport_guard()
+
+    async def _validate_outbound_config(self, config: ResolvedLLMConfig) -> tuple[str, ...]:
+        cfg = self._settings or get_settings()
+        allowed = cfg.allowed_llm_private_endpoints
+        if config.base_url:
+            try:
+                await validate_llm_base_url(
+                    config.base_url,
+                    allowed_private_endpoints=allowed,
+                    resolver=self._resolver,
+                )
+            except SSRFBlockedError as exc:
+                raise LLMServiceError(f"LLM endpoint blocked by outbound policy: {exc}") from exc
+        return allowed
+
     async def generate_digest(
         self,
         config: ResolvedLLMConfig,
@@ -90,6 +159,7 @@ class LiteLLMClient:
         system_prompt: str,
         user_prompt: str,
     ) -> tuple[DashboardDigest, dict[str, int]]:
+        allowed = await self._validate_outbound_config(config)
         kwargs: dict[str, Any] = {
             "model": config.litellm_model,
             "messages": [
@@ -104,12 +174,23 @@ class LiteLLMClient:
         if config.base_url:
             kwargs["api_base"] = config.base_url
 
+        allowed_token = _ACTIVE_ALLOWED_ENDPOINTS_VAR.set(allowed)
+        resolver_token = _ACTIVE_RESOLVER_VAR.set(self._resolver)
         try:
             response = await litellm.acompletion(**kwargs)
+        except SSRFBlockedError as exc:
+            raise LLMServiceError(f"LLM endpoint blocked by outbound policy: {exc}") from exc
         except Exception as exc:
+            if isinstance(exc.__cause__, SSRFBlockedError) or isinstance(
+                exc.__context__, SSRFBlockedError
+            ):
+                raise LLMServiceError("LLM endpoint blocked by outbound policy.") from exc
             raise LLMServiceError(
                 f"LLM request failed ({config.litellm_model}): {type(exc).__name__}"
             ) from exc
+        finally:
+            _ACTIVE_RESOLVER_VAR.reset(resolver_token)
+            _ACTIVE_ALLOWED_ENDPOINTS_VAR.reset(allowed_token)
 
         choices = getattr(response, "choices", None) or []
         if not choices:
@@ -141,6 +222,7 @@ class LiteLLMClient:
         *,
         messages: list[dict[str, str]],
     ) -> AsyncIterator[str]:
+        allowed = await self._validate_outbound_config(config)
         kwargs: dict[str, Any] = {
             "model": config.litellm_model,
             "messages": messages,
@@ -152,27 +234,46 @@ class LiteLLMClient:
         if config.base_url:
             kwargs["api_base"] = config.base_url
 
+        allowed_token = _ACTIVE_ALLOWED_ENDPOINTS_VAR.set(allowed)
+        resolver_token = _ACTIVE_RESOLVER_VAR.set(self._resolver)
         try:
-            stream = await litellm.acompletion(**kwargs)
-        except Exception as exc:
-            raise LLMServiceError(
-                f"LLM streaming failed ({config.litellm_model}): {type(exc).__name__}"
-            ) from exc
+            try:
+                stream = await litellm.acompletion(**kwargs)
+            except SSRFBlockedError as exc:
+                raise LLMServiceError(f"LLM endpoint blocked by outbound policy: {exc}") from exc
+            except Exception as exc:
+                if isinstance(exc.__cause__, SSRFBlockedError) or isinstance(
+                    exc.__context__, SSRFBlockedError
+                ):
+                    raise LLMServiceError("LLM endpoint blocked by outbound policy.") from exc
+                raise LLMServiceError(
+                    f"LLM streaming failed ({config.litellm_model}): {type(exc).__name__}"
+                ) from exc
 
-        async for chunk in stream:
-            choices = getattr(chunk, "choices", None) or []
-            if not choices:
-                continue
-            delta = getattr(choices[0], "delta", None)
-            content = getattr(delta, "content", None) if delta is not None else None
-            if content:
-                yield str(content)
+            async for chunk in stream:
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                content = getattr(delta, "content", None) if delta is not None else None
+                if content:
+                    yield str(content)
+        finally:
+            _ACTIVE_RESOLVER_VAR.reset(resolver_token)
+            _ACTIVE_ALLOWED_ENDPOINTS_VAR.reset(allowed_token)
 
     async def test_connection(
         self,
         config: ResolvedLLMConfig,
     ) -> tuple[bool, int, str | None]:
         """Run a minimal completion to verify provider credentials and reachability."""
+        start = time.perf_counter()
+        try:
+            allowed = await self._validate_outbound_config(config)
+        except LLMServiceError as exc:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return False, elapsed_ms, str(exc)
+
         kwargs: dict[str, Any] = {
             "model": config.litellm_model,
             "messages": [{"role": "user", "content": "Reply with OK."}],
@@ -184,11 +285,23 @@ class LiteLLMClient:
         if config.base_url:
             kwargs["api_base"] = config.base_url
 
+        allowed_token = _ACTIVE_ALLOWED_ENDPOINTS_VAR.set(allowed)
+        resolver_token = _ACTIVE_RESOLVER_VAR.set(self._resolver)
         start = time.perf_counter()
         try:
             await litellm.acompletion(**kwargs)
+        except SSRFBlockedError as exc:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return False, elapsed_ms, f"LLM endpoint blocked by outbound policy: {exc}"
         except Exception as exc:
             elapsed_ms = int((time.perf_counter() - start) * 1000)
+            if isinstance(exc.__cause__, SSRFBlockedError) or isinstance(
+                exc.__context__, SSRFBlockedError
+            ):
+                return False, elapsed_ms, "LLM endpoint blocked by outbound policy."
             return False, elapsed_ms, f"{type(exc).__name__}"
+        finally:
+            _ACTIVE_RESOLVER_VAR.reset(resolver_token)
+            _ACTIVE_ALLOWED_ENDPOINTS_VAR.reset(allowed_token)
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         return True, elapsed_ms, None

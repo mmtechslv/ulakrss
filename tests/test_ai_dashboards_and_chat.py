@@ -327,6 +327,8 @@ async def test_interactive_chat_stream_retrieves_subscribed_entries_and_streams_
     alice_headers = make_session_headers(test_settings, alice)
     bob_headers = make_session_headers(test_settings, bob)
 
+    # Approve operator-managed private Ollama service for this test.
+    test_settings.llm_allowed_private_endpoints = "http://ollama:11434"
     await client.post(
         "/api/v1/ai-configs",
         json={"provider": "ollama", "model_name": "llama3.2", "base_url": "http://ollama:11434"},

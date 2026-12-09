@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     auth_rate_limit_max_attempts: int = 10
     auth_rate_limit_window_seconds: int = 300
 
+    # Outbound LLM Policy (operator-approved private/internal LLM endpoints)
+    llm_allowed_private_endpoints: str = ""
+
     # Worker & Polite Feed Polling Configuration
     worker_poll_interval_seconds: int = 30
     worker_stale_job_seconds: int = 900  # 15 minutes before stuck generating jobs fail
@@ -120,6 +123,14 @@ class Settings(BaseSettings):
             for item in self.trusted_proxy_ips.split(",")
             if item.strip()
         ]
+
+    @property
+    def allowed_llm_private_endpoints(self) -> tuple[str, ...]:
+        return tuple(
+            item.strip()
+            for item in self.llm_allowed_private_endpoints.split(",")
+            if item.strip()
+        )
 
 
 @lru_cache(maxsize=1)

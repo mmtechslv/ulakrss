@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ulakrss.auth.dependencies import AuthContext, require_scope
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.security import SecretBox, SecurityConfigError
+from ulakrss.core.ssrf import SSRFBlockedError, validate_llm_base_url
 from ulakrss.db.models import UserAIConfig, utcnow
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.ai import AIConfigCreate, AIConfigRead, AIConfigTestResponse, AIConfigUpdate
@@ -19,10 +21,24 @@ from ulakrss.services.ai.llm import LiteLLMClient, LLMClient
 
 router = APIRouter(prefix="/ai-configs", tags=["ai-configs"])
 
+LLMURLValidator = Callable[[str, Settings], Awaitable[list[str]]]
 
-def get_ai_config_llm_client() -> LLMClient:
+
+async def _default_llm_url_validator(url: str, settings: Settings) -> list[str]:
+    return await validate_llm_base_url(
+        url,
+        allowed_private_endpoints=settings.allowed_llm_private_endpoints,
+    )
+
+
+def get_llm_url_validator() -> LLMURLValidator:
+    """FastAPI dependency validating custom LLM base URLs (overrideable in tests)."""
+    return _default_llm_url_validator
+
+
+def get_ai_config_llm_client(settings: Settings = Depends(get_settings)) -> LLMClient:
     """FastAPI dependency returning the LLMClient for connection testing."""
-    return LiteLLMClient()
+    return LiteLLMClient(settings=settings)
 
 
 def _to_read(cfg: UserAIConfig) -> AIConfigRead:
@@ -58,8 +74,19 @@ async def create_ai_config(
     auth: AuthContext = Depends(require_scope("ai:write")),
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
+    url_validator: LLMURLValidator = Depends(get_llm_url_validator),
 ) -> AIConfigRead:
     """Create a BYOK AI configuration, encrypting any supplied API key with Fernet."""
+    base_url = str(body.base_url).rstrip("/") if body.base_url else None
+    if base_url:
+        try:
+            await url_validator(base_url, settings)
+        except SSRFBlockedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"AI base URL rejected by outbound policy: {exc}",
+            ) from exc
+
     encrypted_key: str | None = None
     if body.api_key is not None and body.api_key.get_secret_value():
         try:
@@ -76,7 +103,7 @@ async def create_ai_config(
         user_id=auth.user.id,
         provider=body.provider.strip().lower(),
         model_name=body.model_name.strip(),
-        base_url=str(body.base_url).rstrip("/") if body.base_url else None,
+        base_url=base_url,
         encrypted_api_key=encrypted_key,
         created_at=now,
         updated_at=now,
@@ -94,6 +121,7 @@ async def update_ai_config(
     auth: AuthContext = Depends(require_scope("ai:write")),
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
+    url_validator: LLMURLValidator = Depends(get_llm_url_validator),
 ) -> AIConfigRead:
     """Update a BYOK AI provider configuration owned by the authenticated user."""
     stmt = select(UserAIConfig).where(
@@ -110,7 +138,16 @@ async def update_ai_config(
     if "model_name" in updates and updates["model_name"] is not None:
         cfg.model_name = str(updates["model_name"]).strip()
     if "base_url" in updates:
-        cfg.base_url = str(updates["base_url"]).rstrip("/") if updates["base_url"] else None
+        next_base_url = str(updates["base_url"]).rstrip("/") if updates["base_url"] else None
+        if next_base_url:
+            try:
+                await url_validator(next_base_url, settings)
+            except SSRFBlockedError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"AI base URL rejected by outbound policy: {exc}",
+                ) from exc
+        cfg.base_url = next_base_url
     if "api_key" in updates:
         if body.api_key is None or not body.api_key.get_secret_value():
             cfg.encrypted_api_key = None

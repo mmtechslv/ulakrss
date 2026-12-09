@@ -244,12 +244,24 @@ async def delete_api_token(
 # ---------------------------------------------------------------------------
 
 
+async def _lock_refresh_token_family(session: AsyncSession, family_id: UUID) -> None:
+    """Serialize concurrent refresh/logout operations on the same token family in PostgreSQL."""
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(
+            select(RefreshToken.id)
+            .where(RefreshToken.family_id == family_id)
+            .order_by(RefreshToken.id.asc())
+            .with_for_update()
+        )
+
+
 async def _issue_mobile_token_pair(
     session: AsyncSession,
     *,
     user: User,
     settings: Settings,
     family_id: UUID | None = None,
+    token_id: UUID | None = None,
 ) -> tuple[MobileTokenPairResponse, RefreshToken]:
     try:
         access_token, expires_in = mint_mobile_access_token(user.id, settings)
@@ -262,6 +274,7 @@ async def _issue_mobile_token_pair(
     raw_refresh, refresh_hash = generate_refresh_token()
     now = utcnow()
     refresh_row = RefreshToken(
+        id=token_id or uuid4(),
         user_id=user.id,
         family_id=family_id or uuid4(),
         token_hash=refresh_hash,
@@ -341,6 +354,20 @@ async def mobile_refresh_token(
             detail="Invalid refresh token.",
         )
 
+    await _lock_refresh_token_family(session, existing.family_id)
+    existing = (
+        await session.execute(
+            select(RefreshToken)
+            .where(RefreshToken.id == existing.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+        )
+
     now = utcnow()
     if existing.revoked_at is not None:
         # Replay of a rotated/revoked token: revoke the entire token family immediately.
@@ -373,14 +400,38 @@ async def mobile_refresh_token(
             detail="Token user not found.",
         )
 
-    pair, replacement = await _issue_mobile_token_pair(
+    replacement_id = uuid4()
+    consume_res = await session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == existing.id,
+            RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > now,
+        )
+        .values(revoked_at=now, replaced_by_id=replacement_id)
+    )
+    if consume_res.rowcount != 1:
+        await session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.family_id == existing.family_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        await session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token reuse detected; session family revoked.",
+        )
+
+    pair, _replacement = await _issue_mobile_token_pair(
         session,
         user=user,
         settings=settings,
         family_id=existing.family_id,
+        token_id=replacement_id,
     )
-    existing.revoked_at = now
-    existing.replaced_by_id = replacement.id
     await session.commit()
     return pair
 
@@ -397,6 +448,7 @@ async def mobile_logout(
     if existing is None:
         return
 
+    await _lock_refresh_token_family(session, existing.family_id)
     now = utcnow()
     await session.execute(
         update(RefreshToken)

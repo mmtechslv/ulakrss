@@ -26,9 +26,9 @@ SSE_HEADERS = {
 }
 
 
-def get_llm_client() -> LLMClient:
+def get_llm_client(settings: Settings = Depends(get_settings)) -> LLMClient:
     """FastAPI dependency returning the LLMClient (overrideable in tests)."""
-    return LiteLLMClient()
+    return LiteLLMClient(settings=settings)
 
 
 def _format_sse(event: str, data: object) -> str:
