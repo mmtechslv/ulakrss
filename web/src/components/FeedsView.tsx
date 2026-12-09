@@ -3,6 +3,7 @@ import {
   Download,
   FileUp,
   Plus,
+  RefreshCw,
   Rss,
   Trash2,
 } from "lucide-react";
@@ -23,19 +24,22 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 interface FeedsViewProps {
   subscriptions: Subscription[];
+  unreadByFeed: Record<string, number>;
   onReload: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
 
-export function FeedsView({ subscriptions, onReload, onNotice }: FeedsViewProps) {
+export function FeedsView({ subscriptions, unreadByFeed, onReload, onNotice }: FeedsViewProps) {
   const [feedUrl, setFeedUrl] = useState("");
   const [category, setCategory] = useState("");
   const [autoArchive, setAutoArchive] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredFeed[]>([]);
   const [opmlXml, setOpmlXml] = useState("");
+  const [pollingSubId, setPollingSubId] = useState<string | null>(null);
 
   async function handleSubscribe(e: FormEvent) {
     e.preventDefault();
@@ -85,6 +89,25 @@ export function FeedsView({ subscriptions, onReload, onNotice }: FeedsViewProps)
       onNotice("Unsubscribed from feed.");
     } catch (err) {
       onNotice((err as Error).message);
+    }
+  }
+
+  async function handlePollNow(sub: Subscription) {
+    setPollingSubId(sub.id);
+    try {
+      const res = await apiClient.refreshSubscription(sub.id);
+      await onReload();
+      if (res.status === "error") {
+        onNotice(`Poll failed: ${res.error ?? "unknown error"}`);
+      } else if (res.status === "not_modified") {
+        onNotice("Feed is up to date (304 Not Modified).");
+      } else {
+        onNotice(`Polled feed: ${res.new_entries} new article(s).`);
+      }
+    } catch (err) {
+      onNotice((err as Error).message);
+    } finally {
+      setPollingSubId(null);
     }
   }
 
@@ -250,10 +273,13 @@ export function FeedsView({ subscriptions, onReload, onNotice }: FeedsViewProps)
                 className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-sm font-medium">
                       {sub.custom_title ?? sub.feed.title ?? sub.feed.url}
                     </p>
+                    {(unreadByFeed[sub.feed_id] ?? 0) > 0 && (
+                      <Badge variant="secondary">{unreadByFeed[sub.feed_id]} unread</Badge>
+                    )}
                     {sub.category && <Badge variant="outline">{sub.category}</Badge>}
                     {sub.feed.failure_count > 0 && (
                       <Badge variant="destructive">failures: {sub.feed.failure_count}</Badge>
@@ -262,7 +288,7 @@ export function FeedsView({ subscriptions, onReload, onNotice }: FeedsViewProps)
                   <p className="truncate text-xs text-muted-foreground">{sub.feed.url}</p>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-4">
+                <div className="flex shrink-0 items-center gap-3">
                   <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
                     <Switch
                       checked={sub.auto_archive_enabled}
@@ -270,6 +296,17 @@ export function FeedsView({ subscriptions, onReload, onNotice }: FeedsViewProps)
                     />
                     Auto-PDF
                   </label>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pollingSubId === sub.id}
+                    onClick={() => handlePollNow(sub)}
+                  >
+                    <RefreshCw
+                      className={cn("size-3.5", pollingSubId === sub.id && "animate-spin")}
+                    />
+                    Poll
+                  </Button>
                   <Button
                     size="icon"
                     variant="ghost"

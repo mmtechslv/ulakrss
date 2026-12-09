@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.auth.dependencies import AuthContext, require_scope
@@ -19,6 +19,7 @@ from ulakrss.schemas.feeds import (
     EntryRead,
     EntryStateRead,
     EntryStateUpdate,
+    EntryStatsRead,
 )
 
 router = APIRouter(prefix="/entries", tags=["entries"])
@@ -219,6 +220,68 @@ async def bulk_mark_entries_read(
     if rows:
         await session.commit()
     return BulkMarkReadResponse(updated_count=len(rows))
+
+
+@router.get("/stats", response_model=EntryStatsRead)
+async def get_entry_stats(
+    auth: AuthContext = Depends(require_scope("feeds:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> EntryStatsRead:
+    """Return unread and starred entry counts scoped to the current user's subscriptions."""
+    unread_stmt = (
+        select(Entry.feed_id, Subscription.category, func.count(Entry.id))
+        .join(
+            Subscription,
+            and_(
+                Subscription.feed_id == Entry.feed_id,
+                Subscription.user_id == auth.user.id,
+            ),
+        )
+        .outerjoin(
+            UserEntryState,
+            and_(
+                UserEntryState.entry_id == Entry.id,
+                UserEntryState.user_id == auth.user.id,
+            ),
+        )
+        .where(or_(UserEntryState.is_read.is_(None), UserEntryState.is_read.is_(False)))
+        .group_by(Entry.feed_id, Subscription.category)
+    )
+    unread_rows = (await session.execute(unread_stmt)).all()
+
+    total_unread = 0
+    unread_by_feed: dict[str, int] = {}
+    unread_by_category: dict[str, int] = {}
+    for feed_id, category, count in unread_rows:
+        n = int(count)
+        total_unread += n
+        unread_by_feed[str(feed_id)] = n
+        cat_key = category or "Uncategorized"
+        unread_by_category[cat_key] = unread_by_category.get(cat_key, 0) + n
+
+    starred_stmt = (
+        select(func.count(UserEntryState.entry_id))
+        .join(Entry, Entry.id == UserEntryState.entry_id)
+        .join(
+            Subscription,
+            and_(
+                Subscription.feed_id == Entry.feed_id,
+                Subscription.user_id == auth.user.id,
+            ),
+        )
+        .where(
+            UserEntryState.user_id == auth.user.id,
+            UserEntryState.is_starred.is_(True),
+        )
+    )
+    total_starred = int((await session.execute(starred_stmt)).scalar_one())
+
+    return EntryStatsRead(
+        total_unread=total_unread,
+        total_starred=total_starred,
+        unread_by_feed=unread_by_feed,
+        unread_by_category=unread_by_category,
+    )
 
 
 @router.get("/{entry_id}", response_model=EntryRead)
