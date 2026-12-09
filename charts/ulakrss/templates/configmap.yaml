@@ -14,6 +14,9 @@ data:
   WORKER_POLL_INTERVAL_SECONDS: {{ .Values.config.workerPollIntervalSeconds | quote }}
   FEED_DEFAULT_REFRESH_MINUTES: {{ .Values.config.feedDefaultRefreshMinutes | quote }}
   ARCHIVE_GLOBAL_AUTO_ENABLED: {{ .Values.config.archiveGlobalAutoEnabled | quote }}
+  ADMIN_USERNAME: {{ .Values.config.adminUsername | quote }}
+  ADMIN_LOGIN_ALLOWED_IPS: {{ .Values.config.adminLoginAllowedIps | quote }}
+  TRUSTED_PROXY_IPS: {{ .Values.config.trustedProxyIps | quote }}
   ARCHIVE_STORAGE_BACKEND: {{ .Values.archiveStorage.mode | quote }}
   {{- if eq .Values.archiveStorage.mode "filesystem" }}
   ARCHIVE_LOCAL_PATH: {{ .Values.archiveStorage.filesystem.mountPath | quote }}

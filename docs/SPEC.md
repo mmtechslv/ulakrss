@@ -55,7 +55,7 @@ To ensure 100% parity between engines, the codebase must enforce four portabilit
 All fetched RSS article text and sanitized HTML are stored directly in the database to keep `api` and `worker` pods stateless and enable fast FTS queries for AI context retrieval.
 
 ### Identity & Access
-* **`users`**: `id`, `oidc_issuer`, `oidc_sub` (unique pair), `email`, `display_name`, `role`, `created_at`
+* **`users`**: `id`, `oidc_issuer`, `oidc_sub` (unique pair), `email`, `display_name`, `role` (`"user"` | `"admin"` | `"main_admin"`), `password_hash` (nullable, local `main_admin` only), `last_login_at` (nullable), `created_at`
 * **`user_api_tokens`**: `id`, `user_id`, `name`, `token_hash`, `scopes`, `last_used_at`, `expires_at` (for MCP and scripts)
 * **`user_ai_configs`**: `id`, `user_id`, `provider`, `model_name`, `base_url` (nullable, for Ollama/vLLM), `encrypted_api_key`
 
@@ -82,6 +82,7 @@ UlakRSS supports **OIDC Discovery** (`/.well-known/openid-configuration`) for se
 | Client Type | Auth Flow | Session / Token Strategy |
 | :--- | :--- | :--- |
 | **Web Frontend** | OIDC Authorization Code + PKCE | Encrypted `HttpOnly`, `Secure`, `SameSite=Lax` session cookie. |
+| **Main Admin (Break-Glass / Local)** | Separate password endpoint (`POST /api/v1/admin/auth/login`) restricted by `ADMIN_LOGIN_ALLOWED_IPS` CIDR allowlist | Same encrypted `HttpOnly` session cookie (`role="main_admin"`). Can delegate `role="admin"` to **at most 1** OIDC user who has already logged in. |
 | **Flutter Mobile App** | OIDC Authorization Code + PKCE (system browser + deep-link callback) | Short-lived JWT Access Token + Rotating Refresh Token. |
 | **MCP Server / CLI** | Personal Access Token (PAT) | `Authorization: Bearer <token>` validated against `user_api_tokens`. |
 

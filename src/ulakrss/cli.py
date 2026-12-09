@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.security import generate_pat
-from ulakrss.db.models import User, UserAPIToken
+from ulakrss.db.models import User, UserAPIToken, utcnow
 from ulakrss.db.session import DatabaseManager
 
 DEFAULT_DEV_SCOPES = ["feeds:read", "feeds:write", "ai:read", "ai:write", "mcp"]
@@ -66,7 +66,8 @@ async def bootstrap_dev_user(
                     oidc_sub=email,
                     email=email,
                     display_name=display_name,
-                    role="admin",
+                    role="main_admin",
+                    last_login_at=utcnow(),
                 )
                 session.add(user)
                 await session.flush()

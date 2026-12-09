@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.config import Settings
 from ulakrss.core.security import generate_pkce_pair
-from ulakrss.db.models import User
+from ulakrss.db.models import User, utcnow
 
 
 class OIDCConfigError(RuntimeError):
@@ -276,6 +276,7 @@ async def upsert_oidc_user(session: AsyncSession, identity: OIDCIdentity) -> Use
         User.oidc_sub == identity.sub,
     )
     user = (await session.execute(stmt)).scalar_one_or_none()
+    now = utcnow()
     if user is None:
         user = User(
             oidc_issuer=identity.issuer,
@@ -283,6 +284,7 @@ async def upsert_oidc_user(session: AsyncSession, identity: OIDCIdentity) -> Use
             email=identity.email,
             display_name=identity.display_name,
             role="user",
+            last_login_at=now,
         )
         session.add(user)
     else:
@@ -290,6 +292,7 @@ async def upsert_oidc_user(session: AsyncSession, identity: OIDCIdentity) -> Use
             user.email = identity.email
         if identity.display_name is not None:
             user.display_name = identity.display_name
+        user.last_login_at = now
 
     await session.commit()
     await session.refresh(user)

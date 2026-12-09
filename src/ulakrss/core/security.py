@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -153,3 +154,86 @@ def generate_refresh_token() -> tuple[str, str]:
     """Generate a high-entropy rotating refresh token and its SHA-256 hex digest."""
     raw = f"{REFRESH_PREFIX}{secrets.token_urlsafe(48)}"
     return raw, hash_pat(raw)
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with scrypt and a random 16-byte salt."""
+    salt = secrets.token_bytes(16)
+    derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    dk_b64 = base64.b64encode(derived).decode("ascii")
+    return f"scrypt$16384$8$1${salt_b64}${dk_b64}"
+
+
+def verify_password(password: str, encoded_hash: str) -> bool:
+    """Constant-time verification of a password against a stored scrypt hash."""
+    try:
+        scheme, n_str, r_str, p_str, salt_b64, dk_b64 = encoded_hash.split("$", 5)
+        if scheme != "scrypt":
+            return False
+        salt = base64.b64decode(salt_b64.encode("ascii"))
+        expected = base64.b64decode(dk_b64.encode("ascii"))
+        candidate = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=int(n_str),
+            r=int(r_str),
+            p=int(p_str),
+            dklen=len(expected),
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(candidate, expected)
+
+
+def _normalize_ip(raw_ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip_obj = ipaddress.ip_address(raw_ip.strip())
+    except ValueError:
+        return None
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped
+    return ip_obj
+
+
+def is_ip_in_allowlist(client_ip: str | None, allowed_entries: list[str]) -> bool:
+    """Return True if client_ip matches any IP/CIDR (or '*') in allowed_entries."""
+    if not client_ip or not allowed_entries:
+        return False
+    ip_obj = _normalize_ip(client_ip)
+    if ip_obj is None:
+        return False
+
+    for entry in allowed_entries:
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        if cleaned == "*":
+            return True
+        try:
+            network = ipaddress.ip_network(cleaned, strict=False)
+        except ValueError:
+            continue
+        if ip_obj.version == network.version and ip_obj in network:
+            return True
+    return False
+
+
+def extract_client_ip(
+    *,
+    peer_host: str | None,
+    x_forwarded_for: str | None,
+    trusted_proxies: list[str],
+) -> str | None:
+    """Resolve real client IP, honoring X-Forwarded-For ONLY when peer_host is a trusted proxy."""
+    if not peer_host:
+        return None
+    if x_forwarded_for and trusted_proxies and is_ip_in_allowlist(peer_host, trusted_proxies):
+        # Walk X-Forwarded-For from right to left, skipping trusted proxy hops.
+        hops = [part.strip() for part in x_forwarded_for.split(",") if part.strip()]
+        for hop in reversed(hops):
+            if not is_ip_in_allowlist(hop, trusted_proxies):
+                return hop
+        if hops:
+            return hops[0]
+    return peer_host

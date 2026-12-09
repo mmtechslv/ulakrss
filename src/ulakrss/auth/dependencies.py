@@ -140,3 +140,23 @@ def require_scope(scope: str) -> Callable[..., AuthContext]:
         )
 
     return _checker
+
+
+async def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Allow access only to main_admin or the delegated OIDC admin."""
+    if current_user.role not in {"main_admin", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required.",
+        )
+    return current_user
+
+
+async def require_main_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Allow access strictly to the primary main_admin account."""
+    if current_user.role != "main_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the main admin can perform this action.",
+        )
+    return current_user
