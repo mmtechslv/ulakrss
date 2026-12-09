@@ -78,13 +78,15 @@ export function App() {
   }, []);
 
   const loadWorkspace = useCallback(async () => {
-    const [subs, dashes, configs, pats, entryStats] = await Promise.all([
+    const [me, subs, dashes, configs, pats, entryStats] = await Promise.all([
+      apiClient.getMe(),
       apiClient.listSubscriptions(),
       apiClient.listDashboards(),
       apiClient.listAIConfigs(),
       apiClient.listTokens(),
       apiClient.getEntryStats(),
     ]);
+    setUser(me);
     setSubscriptions(subs);
     setDashboards(dashes);
     setAiConfigs(configs);
@@ -289,7 +291,14 @@ export function App() {
             onNotice={setNotice}
           />
         )}
-        {activeTab === "chat" && <ChatView onNotice={setNotice} />}
+        {activeTab === "chat" && (
+          <ChatView
+            currentUser={user}
+            subscriptions={subscriptions}
+            aiConfigs={aiConfigs}
+            onNotice={setNotice}
+          />
+        )}
         {activeTab === "feeds" && (
           <FeedsView
             subscriptions={subscriptions}
@@ -300,6 +309,7 @@ export function App() {
         )}
         {activeTab === "settings" && (
           <SettingsView
+            currentUser={user}
             aiConfigs={aiConfigs}
             tokens={tokens}
             onReload={loadWorkspace}
@@ -307,7 +317,7 @@ export function App() {
           />
         )}
         {activeTab === "admin" && isAdmin && (
-          <AdminView currentUser={user} onNotice={setNotice} />
+          <AdminView currentUser={user} onUserRefresh={loadWorkspace} onNotice={setNotice} />
         )}
       </main>
     </div>

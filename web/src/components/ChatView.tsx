@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { type AIConfig, apiClient, type Subscription } from "@/api";
+import { type AIConfig, apiClient, type Subscription, type User } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,6 +42,7 @@ interface ChatMessage {
 
 interface ChatViewProps {
   onNotice: (msg: string) => void;
+  currentUser?: User;
   subscriptions?: Subscription[];
   aiConfigs?: AIConfig[];
 }
@@ -54,6 +55,7 @@ const STARTER_PROMPTS = [
 
 export function ChatView({
   onNotice,
+  currentUser,
   subscriptions: initialSubs,
   aiConfigs: initialConfigs,
 }: ChatViewProps) {
@@ -119,12 +121,13 @@ export function ChatView({
     const prompt = rawPrompt.trim();
     if (!prompt || streaming) return;
 
+    const isManaged = Boolean(currentUser?.ai_managed_by_admin);
     const payload = buildChatPayload({
       message: prompt,
       history: messages.map((m) => ({ role: m.role, content: m.content })),
       selectedFeedIds,
       timeframeDays,
-      aiConfigId: selectedAiConfigId || null,
+      aiConfigId: isManaged ? null : selectedAiConfigId || null,
     });
 
     const controller = new AbortController();
@@ -267,25 +270,36 @@ export function ChatView({
                 ))}
               </div>
 
-              {aiConfigs.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <label htmlFor="chat-model-select" className="font-medium text-muted-foreground">
-                    Model:
-                  </label>
-                  <select
-                    id="chat-model-select"
-                    value={selectedAiConfigId}
-                    onChange={(e) => setSelectedAiConfigId(e.target.value)}
-                    className="h-7 rounded-md border bg-background px-2 text-xs"
-                  >
-                    <option value="">Default ({aiConfigs[0]?.provider}/{aiConfigs[0]?.model_name})</option>
-                    {aiConfigs.map((cfg) => (
-                      <option key={cfg.id} value={cfg.id}>
-                        {cfg.provider} / {cfg.model_name}
+              {currentUser?.ai_managed_by_admin ? (
+                <Badge variant="secondary">
+                  Managed AI: {currentUser.effective_ai_label ?? "Admin Default"}
+                </Badge>
+              ) : (
+                aiConfigs.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="chat-model-select"
+                      className="font-medium text-muted-foreground"
+                    >
+                      Model:
+                    </label>
+                    <select
+                      id="chat-model-select"
+                      value={selectedAiConfigId}
+                      onChange={(e) => setSelectedAiConfigId(e.target.value)}
+                      className="h-7 rounded-md border bg-background px-2 text-xs"
+                    >
+                      <option value="">
+                        Default ({aiConfigs[0]?.provider}/{aiConfigs[0]?.model_name})
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      {aiConfigs.map((cfg) => (
+                        <option key={cfg.id} value={cfg.id}>
+                          {cfg.provider} / {cfg.model_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )
               )}
             </div>
 

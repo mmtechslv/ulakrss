@@ -9,6 +9,11 @@ export interface User {
   role: string;
   last_login_at: string | null;
   created_at: string;
+  ai_managed_by_admin: boolean;
+  ai_group_id: string | null;
+  ai_group_name: string | null;
+  effective_ai_label: string | null;
+  effective_tagging_method: string;
 }
 
 export interface AdminUser {
@@ -20,6 +25,9 @@ export interface AdminUser {
   has_logged_in: boolean;
   last_login_at: string | null;
   created_at: string;
+  ai_managed_by_admin: boolean;
+  ai_group_id: string | null;
+  ai_group_name: string | null;
 }
 
 export interface AdminUserList {
@@ -109,10 +117,16 @@ export interface Entry {
   author: string | null;
   content_html: string;
   content_text: string;
+  tags: string[];
   published_at: string;
   created_at: string;
   is_read: boolean;
   is_starred: boolean;
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
 }
 
 export interface CursorPage<T> {
@@ -178,6 +192,49 @@ export interface AIConfigTestResult {
   model: string;
   latency_ms: number;
   error: string | null;
+}
+
+export interface UserTaggingSettings {
+  managed_by_admin: boolean;
+  tagging_method: "default" | "yake" | "ai";
+  tagging_ai_config_id: string | null;
+  tagging_model_override: string | null;
+  tagging_max_tags: number;
+  effective_method: string;
+}
+
+export interface GlobalAIConfig {
+  id: string;
+  name: string;
+  provider: string;
+  model_name: string;
+  base_url: string | null;
+  has_api_key: boolean;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SystemAISettings {
+  default_global_ai_config_id: string | null;
+  tagging_method: "yake" | "ai";
+  tagging_ai_config_id: string | null;
+  tagging_model_override: string | null;
+  tagging_max_tags: number;
+  updated_at: string;
+}
+
+export interface AIGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  ai_config_id: string | null;
+  tagging_method: "inherit" | "yake" | "ai";
+  tagging_ai_config_id: string | null;
+  tagging_model_override: string | null;
+  member_count: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface APIToken {
@@ -295,6 +352,130 @@ export class UlakClient {
     });
   }
 
+  listGlobalAIConfigs(): Promise<GlobalAIConfig[]> {
+    return this.request<GlobalAIConfig[]>("/api/v1/admin/ai-configs");
+  }
+
+  createGlobalAIConfig(payload: {
+    name: string;
+    provider: string;
+    model_name: string;
+    base_url?: string | null;
+    api_key?: string | null;
+    is_default?: boolean;
+  }): Promise<GlobalAIConfig> {
+    return this.request<GlobalAIConfig>("/api/v1/admin/ai-configs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateGlobalAIConfig(
+    id: string,
+    payload: {
+      name?: string;
+      provider?: string;
+      model_name?: string;
+      base_url?: string | null;
+      api_key?: string | null;
+      is_default?: boolean;
+    },
+  ): Promise<GlobalAIConfig> {
+    return this.request<GlobalAIConfig>(`/api/v1/admin/ai-configs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteGlobalAIConfig(id: string): Promise<void> {
+    return this.request<void>(`/api/v1/admin/ai-configs/${id}`, { method: "DELETE" });
+  }
+
+  testGlobalAIConfig(id: string): Promise<AIConfigTestResult> {
+    return this.request<AIConfigTestResult>(`/api/v1/admin/ai-configs/${id}/test`, {
+      method: "POST",
+    });
+  }
+
+  getAdminAISettings(): Promise<SystemAISettings> {
+    return this.request<SystemAISettings>("/api/v1/admin/ai-settings");
+  }
+
+  updateAdminAISettings(payload: {
+    default_global_ai_config_id?: string | null;
+    tagging_method?: "yake" | "ai";
+    tagging_ai_config_id?: string | null;
+    tagging_model_override?: string | null;
+    tagging_max_tags?: number;
+  }): Promise<SystemAISettings> {
+    return this.request<SystemAISettings>("/api/v1/admin/ai-settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  retagGlobalEntries(payload: {
+    limit?: number;
+    only_untagged?: boolean;
+  } = {}): Promise<{ tagged_count: number }> {
+    return this.request<{ tagged_count: number }>("/api/v1/admin/tagging/retag", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listAIGroups(): Promise<AIGroup[]> {
+    return this.request<AIGroup[]>("/api/v1/admin/ai-groups");
+  }
+
+  createAIGroup(payload: {
+    name: string;
+    description?: string | null;
+    ai_config_id?: string | null;
+    tagging_method?: "inherit" | "yake" | "ai";
+    tagging_ai_config_id?: string | null;
+    tagging_model_override?: string | null;
+  }): Promise<AIGroup> {
+    return this.request<AIGroup>("/api/v1/admin/ai-groups", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateAIGroup(
+    id: string,
+    payload: {
+      name?: string;
+      description?: string | null;
+      ai_config_id?: string | null;
+      tagging_method?: "inherit" | "yake" | "ai";
+      tagging_ai_config_id?: string | null;
+      tagging_model_override?: string | null;
+    },
+  ): Promise<AIGroup> {
+    return this.request<AIGroup>(`/api/v1/admin/ai-groups/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteAIGroup(id: string): Promise<void> {
+    return this.request<void>(`/api/v1/admin/ai-groups/${id}`, { method: "DELETE" });
+  }
+
+  updateUserAIManagement(
+    userId: string,
+    payload: {
+      ai_managed_by_admin?: boolean;
+      ai_group_id?: string | null;
+    },
+  ): Promise<AdminUser> {
+    return this.request<AdminUser>(`/api/v1/admin/users/${userId}/ai-management`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
   listSubscriptions(): Promise<Subscription[]> {
     return this.request<Subscription[]>("/api/v1/subscriptions");
   }
@@ -360,6 +541,7 @@ export class UlakClient {
     cursor?: string;
     feed_id?: string;
     category?: string;
+    tag?: string;
     q?: string;
     unread_only?: boolean;
     starred_only?: boolean;
@@ -369,10 +551,15 @@ export class UlakClient {
     if (params.cursor) query.set("cursor", params.cursor);
     if (params.feed_id) query.set("feed_id", params.feed_id);
     if (params.category) query.set("category", params.category);
+    if (params.tag) query.set("tag", params.tag);
     if (params.q) query.set("q", params.q);
     if (params.unread_only) query.set("unread_only", "true");
     if (params.starred_only) query.set("starred_only", "true");
     return this.request<CursorPage<Entry>>(`/api/v1/entries?${query.toString()}`);
+  }
+
+  listEntryTags(limit = 50): Promise<TagCount[]> {
+    return this.request<TagCount[]>(`/api/v1/entries/tags?limit=${limit}`);
   }
 
   updateEntryState(
@@ -473,6 +660,28 @@ export class UlakClient {
 
   testAIConfig(id: string): Promise<AIConfigTestResult> {
     return this.request<AIConfigTestResult>(`/api/v1/ai-configs/${id}/test`, {
+      method: "POST",
+    });
+  }
+
+  getUserTaggingSettings(): Promise<UserTaggingSettings> {
+    return this.request<UserTaggingSettings>("/api/v1/ai-configs/tagging");
+  }
+
+  updateUserTaggingSettings(payload: {
+    tagging_method?: "default" | "yake" | "ai";
+    tagging_ai_config_id?: string | null;
+    tagging_model_override?: string | null;
+    tagging_max_tags?: number;
+  }): Promise<UserTaggingSettings> {
+    return this.request<UserTaggingSettings>("/api/v1/ai-configs/tagging", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  retagUserEntries(): Promise<{ tagged_count: number }> {
+    return this.request<{ tagged_count: number }>("/api/v1/ai-configs/tagging/retag", {
       method: "POST",
     });
   }
