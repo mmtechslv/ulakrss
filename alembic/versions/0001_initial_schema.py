@@ -30,6 +30,8 @@ def upgrade() -> None:
         sa.Column("email", sa.String(length=320), nullable=True),
         sa.Column("display_name", sa.String(length=255), nullable=True),
         sa.Column("role", sa.String(length=32), nullable=False, server_default="user"),
+        sa.Column("password_hash", sa.String(length=255), nullable=True),
+        sa.Column("last_login_at", UTCDateTime(), nullable=True),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_users"),
         sa.UniqueConstraint("oidc_issuer", "oidc_sub", name="uq_users_oidc_identity"),
@@ -53,6 +55,28 @@ def upgrade() -> None:
     )
     op.create_index("ix_user_api_tokens_user_id", "user_api_tokens", ["user_id"], unique=False)
     op.create_index("ix_user_api_tokens_token_hash", "user_api_tokens", ["token_hash"], unique=True)
+
+    op.create_table(
+        "refresh_tokens",
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("user_id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("family_id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("token_hash", sa.String(length=64), nullable=False),
+        sa.Column("expires_at", UTCDateTime(), nullable=False),
+        sa.Column("revoked_at", UTCDateTime(), nullable=True),
+        sa.Column("replaced_by_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("created_at", UTCDateTime(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_refresh_tokens_user_id_users",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name="pk_refresh_tokens"),
+    )
+    op.create_index("ix_refresh_tokens_user_id", "refresh_tokens", ["user_id"], unique=False)
+    op.create_index("ix_refresh_tokens_family_id", "refresh_tokens", ["family_id"], unique=False)
+    op.create_index("ix_refresh_tokens_token_hash", "refresh_tokens", ["token_hash"], unique=True)
 
     op.create_table(
         "user_ai_configs",
@@ -319,5 +343,6 @@ def downgrade() -> None:
     op.drop_table("entries")
     op.drop_table("feeds")
     op.drop_table("user_ai_configs")
+    op.drop_table("refresh_tokens")
     op.drop_table("user_api_tokens")
     op.drop_table("users")

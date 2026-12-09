@@ -81,7 +81,7 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 
 ### Flutter / Mobile Readiness & CI
 - [x] Mobile OIDC PKCE flow (system browser + deep-link callback allowlist)
-- [x] Short-lived JWT Access Token + Rotating Refresh Token endpoints with replay-attack family revocation (`0002_refresh_tokens`)
+- [x] Short-lived JWT Access Token + Rotating Refresh Token endpoints with replay-attack family revocation
 - [x] OpenAPI 3.1 schema export/validation test for Dart/Flutter client generation
 - [x] GitHub Actions CI pipeline (`ruff`, `pytest` on SQLite, PostgreSQL 16 migration check, frontend `bun` build/test, Helm lint, Docker build)
 
