@@ -96,4 +96,4 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 - [x] IP-restricted local `main_admin` password login (`/api/v1/admin/auth/login`, `/admin/login`) & max-1 OIDC admin delegation
 - [x] Interactive Chat UI feed/timeframe/model scoping, per-message citations, and AbortController cancel/clear controls
 - [ ] Admin feed-health & worker diagnostics dashboard view
-- [ ] Rate limiting for sensitive authentication endpoints (`/api/v1/admin/auth/login`, `/api/v1/auth/mobile/refresh`)
+- [x] Rate limiting for sensitive authentication endpoints (`/api/v1/admin/auth/login`, `/api/v1/auth/mobile/refresh`)

@@ -16,6 +16,7 @@ from ulakrss import __version__
 from ulakrss.api.router import api_v1_router
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.middleware import SecurityHeadersMiddleware
+from ulakrss.core.ratelimit import SlidingWindowRateLimiter
 from ulakrss.db.session import get_db_manager
 from ulakrss.mcp.server import build_mcp_server
 from ulakrss.services.ai.llm import LLMClient
@@ -71,6 +72,7 @@ def create_app(
     application.include_router(api_v1_router)
     application.mount("/mcp", mcp_asgi_app)
     application.state.mcp_server = mcp_server
+    application.state.auth_rate_limiter = SlidingWindowRateLimiter()
 
     # Serve pre-built Web UI (web/dist) statically when present (e.g. Docker image / local build).
     for candidate in (
