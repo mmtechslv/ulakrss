@@ -8,6 +8,7 @@ data/
 *.db
 *.sqlite*
 .env
+.env.*
 web/node_modules
 web/dist
 charts/
