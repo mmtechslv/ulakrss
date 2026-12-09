@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.config import Settings, get_settings
@@ -39,6 +40,9 @@ async def enqueue_entry_archive(
     if existing is not None:
         if existing.status == "failed":
             existing.status = "pending"
+            existing.claim_token = None
+            existing.claimed_at = None
+            existing.lease_expires_at = None
             if commit:
                 await session.commit()
                 await session.refresh(existing)
@@ -59,6 +63,54 @@ async def enqueue_entry_archive(
     return archive
 
 
+async def _finalize_archive(
+    session: AsyncSession,
+    *,
+    archive_id: UUID,
+    expected_token: UUID | None,
+    status: str,
+    storage_backend_name: str | None = None,
+    storage_key: str | None = None,
+    file_size_bytes: int | None = None,
+) -> bool:
+    """Persist an archive result only if this caller still owns the active generating claim."""
+    token_clause = (
+        EntryArchive.claim_token == expected_token
+        if expected_token is not None
+        else EntryArchive.claim_token.is_(None)
+    )
+    values: dict[str, Any] = {
+        "status": status,
+        "claim_token": None,
+        "lease_expires_at": None,
+    }
+    if storage_backend_name is not None:
+        values["storage_backend"] = storage_backend_name
+    if storage_key is not None:
+        values["storage_key"] = storage_key
+    if file_size_bytes is not None:
+        values["file_size_bytes"] = file_size_bytes
+
+    res = await session.execute(
+        update(EntryArchive)
+        .where(
+            EntryArchive.id == archive_id,
+            EntryArchive.status == "generating",
+            token_clause,
+        )
+        .values(**values)
+    )
+    if res.rowcount != 1:
+        logger.warning(
+            "Expired or superseded claim for archive=%s; discarding late result.",
+            archive_id,
+        )
+        return False
+
+    await session.commit()
+    return True
+
+
 async def process_entry_archive(
     session: AsyncSession,
     archive: EntryArchive,
@@ -66,13 +118,29 @@ async def process_entry_archive(
     settings: Settings | None = None,
     storage: StorageBackend | None = None,
     renderer: PDFRenderer | None = None,
+    claim_token: UUID | None = None,
 ) -> EntryArchive:
-    """Render an Entry to PDF with WeasyPrint and persist it to the configured storage backend."""
+    """Render an Entry to PDF with WeasyPrint while enforcing claim lease ownership."""
     cfg = settings or get_settings()
-    entry = await session.get(Entry, archive.entry_id)
-    if entry is None:
-        archive.status = "failed"
+    archive_id = archive.id
+    entry_id = archive.entry_id
+    archive_format = archive.format
+    archive_status = archive.status
+    expected_token = claim_token if claim_token is not None else archive.claim_token
+
+    if archive_status == "pending" and expected_token is None:
+        archive.status = "generating"
         await session.commit()
+
+    entry = await session.get(Entry, entry_id)
+    if entry is None:
+        await _finalize_archive(
+            session,
+            archive_id=archive_id,
+            expected_token=expected_token,
+            status="failed",
+        )
+        await session.refresh(archive)
         return archive
 
     try:
@@ -80,28 +148,42 @@ async def process_entry_archive(
         pdf_renderer = renderer or WeasyPrintRenderer(cfg)
 
         pdf_bytes = await pdf_renderer.render_entry_pdf(entry)
-        storage_key = build_archive_storage_key(entry.feed_id, entry.id, fmt=archive.format)
+        storage_key = build_archive_storage_key(entry.feed_id, entry.id, fmt=archive_format)
         size_bytes = await storage_backend.put_bytes(
             storage_key,
             pdf_bytes,
             content_type="application/pdf",
         )
 
-        archive.storage_backend = storage_backend.backend_name
-        archive.storage_key = storage_key
-        archive.file_size_bytes = size_bytes
-        archive.status = "completed"
-        await session.commit()
+        await _finalize_archive(
+            session,
+            archive_id=archive_id,
+            expected_token=expected_token,
+            status="completed",
+            storage_backend_name=storage_backend.backend_name,
+            storage_key=storage_key,
+            file_size_bytes=size_bytes,
+        )
         await session.refresh(archive)
         return archive
 
     except (PDFRenderError, StorageError, ValueError) as exc:
-        archive.status = "failed"
-        await session.commit()
-        logger.warning("PDF archiving failed for entry=%s: %s", archive.entry_id, exc)
+        await _finalize_archive(
+            session,
+            archive_id=archive_id,
+            expected_token=expected_token,
+            status="failed",
+        )
+        await session.refresh(archive)
+        logger.warning("PDF archiving failed for entry=%s: %s", entry_id, exc)
         return archive
     except Exception:
-        archive.status = "failed"
-        await session.commit()
-        logger.exception("Unexpected error archiving entry=%s", archive.entry_id)
+        await _finalize_archive(
+            session,
+            archive_id=archive_id,
+            expected_token=expected_token,
+            status="failed",
+        )
+        await session.refresh(archive)
+        logger.exception("Unexpected error archiving entry=%s", entry_id)
         return archive

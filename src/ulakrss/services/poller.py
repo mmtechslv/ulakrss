@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class PollResult:
     feed_id: str
-    status: str  # "updated" | "not_modified" | "error"
+    status: str  # "updated" | "not_modified" | "error" | "backoff" | "in_progress"
     new_entries: int = 0
     http_status: int | None = None
     error: str | None = None
@@ -97,6 +97,7 @@ async def poll_feed(
             base_minutes=cfg.feed_default_refresh_minutes,
             max_minutes=cfg.feed_max_backoff_minutes,
         )
+        feed.fetch_locked_until = None
         await session.commit()
         logger.warning("Feed poll failed for %s: %s", feed.url, exc)
         return PollResult(feed_id=str(feed.id), status="error", error=str(exc))
@@ -105,6 +106,7 @@ async def poll_feed(
         feed.failure_count = 0
         feed.last_fetched_at = current_time
         feed.next_fetch_at = current_time + timedelta(minutes=cfg.feed_default_refresh_minutes)
+        feed.fetch_locked_until = None
         if response.headers.get("etag"):
             feed.etag = response.headers["etag"][:512]
         if response.headers.get("last-modified"):
@@ -121,6 +123,7 @@ async def poll_feed(
             max_minutes=cfg.feed_max_backoff_minutes,
             retry_after_header=response.headers.get("retry-after"),
         )
+        feed.fetch_locked_until = None
         await session.commit()
         logger.warning(
             "Feed poll HTTP %s for %s (failures=%s)",
@@ -200,6 +203,7 @@ async def poll_feed(
     feed.failure_count = 0
     feed.last_fetched_at = current_time
     feed.next_fetch_at = current_time + timedelta(minutes=cfg.feed_default_refresh_minutes)
+    feed.fetch_locked_until = None
     await session.commit()
 
     return PollResult(

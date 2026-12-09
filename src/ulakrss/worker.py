@@ -45,7 +45,15 @@ async def run_poll_cycle(
             feed = await poll_session.get(Feed, claimed_feed.id)
             if feed is None:
                 continue
-            result = await poll_feed(poll_session, feed, settings=cfg)
+            try:
+                result = await poll_feed(poll_session, feed, settings=cfg)
+            except Exception:
+                await poll_session.rollback()
+                fresh = await poll_session.get(Feed, claimed_feed.id)
+                if fresh is not None:
+                    fresh.fetch_locked_until = None
+                    await poll_session.commit()
+                raise
             results.append(result)
             logger.info(
                 "Polled feed=%s status=%s new_entries=%d",
@@ -72,7 +80,11 @@ async def run_dashboard_cycle(
             logger.info("Enqueued %d scheduled dashboard snapshot(s).", len(enqueued))
 
     async with db.session_factory() as claim_session:
-        claimed = await claim_pending_snapshots(claim_session, limit=batch_size)
+        claimed = await claim_pending_snapshots(
+            claim_session,
+            limit=batch_size,
+            lease_seconds=cfg.worker_stale_job_seconds,
+        )
 
     if not claimed:
         return []
@@ -88,6 +100,7 @@ async def run_dashboard_cycle(
                 snapshot,
                 settings=cfg,
                 llm_client=llm_client,
+                claim_token=claimed_snap.claim_token,
             )
             processed.append(result)
             logger.info(
@@ -110,7 +123,11 @@ async def run_archive_cycle(
     """Claim pending PDF archive jobs and render/store them."""
     cfg = settings or get_settings()
     async with db.session_factory() as claim_session:
-        claimed = await claim_pending_archives(claim_session, limit=batch_size)
+        claimed = await claim_pending_archives(
+            claim_session,
+            limit=batch_size,
+            lease_seconds=cfg.worker_stale_job_seconds,
+        )
 
     if not claimed:
         return []
@@ -127,6 +144,7 @@ async def run_archive_cycle(
                 settings=cfg,
                 storage=storage,
                 renderer=renderer,
+                claim_token=claimed_archive.claim_token,
             )
             processed.append(result)
             logger.info(

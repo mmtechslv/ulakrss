@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -147,3 +148,85 @@ async def test_entry_stats_counters_per_feed_category_and_isolation(
     assert bob_stats["total_unread"] == 1
     assert bob_stats["total_starred"] == 0
     assert bob_stats["unread_by_feed"] == {str(fb_id): 1}
+
+
+async def test_manual_refresh_honors_backoff_and_deduplicates_concurrent_fetches(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    test_settings: Settings,
+    db_session: AsyncSession,
+    alice: User,
+    bob: User,
+) -> None:
+    alice_headers = make_session_headers(test_settings, alice)
+    bob_headers = make_session_headers(test_settings, bob)
+    shared_url = "https://shared-backoff.example.com/rss.xml"
+
+    sub_alice = await client.post(
+        "/api/v1/subscriptions",
+        json={"url": shared_url},
+        headers=alice_headers,
+    )
+    sub_bob = await client.post(
+        "/api/v1/subscriptions",
+        json={"url": shared_url},
+        headers=bob_headers,
+    )
+    assert sub_alice.status_code == 201
+    assert sub_bob.status_code == 201
+    alice_sub_id = sub_alice.json()["id"]
+    bob_sub_id = sub_bob.json()["id"]
+    feed_id = UUID(sub_alice.json()["feed_id"])
+
+    poll_calls = 0
+    hold_fetch = asyncio.Event()
+    fetch_entered = asyncio.Event()
+
+    async def slow_poller(session: AsyncSession, feed: Feed, settings: Settings) -> PollResult:
+        nonlocal poll_calls
+        del settings
+        poll_calls += 1
+        fetch_entered.set()
+        await hold_fetch.wait()
+        feed.failure_count = 0
+        feed.fetch_locked_until = None
+        await session.commit()
+        return PollResult(feed_id=str(feed.id), status="updated", new_entries=1, http_status=200)
+
+    app.dependency_overrides[get_feed_poller] = lambda: slow_poller
+
+    # 1. Feed in upstream backoff -> manual refresh performs 0 outbound fetches
+    feed = await db_session.get(Feed, feed_id)
+    assert feed is not None
+    feed.failure_count = 3
+    feed.next_fetch_at = datetime.now(UTC) + timedelta(hours=1)
+    await db_session.commit()
+
+    backoff_resp = await client.post(
+        f"/api/v1/subscriptions/{alice_sub_id}/refresh", headers=alice_headers
+    )
+    assert backoff_resp.status_code == 200
+    assert backoff_resp.json()["status"] == "backoff"
+    assert poll_calls == 0
+
+    # 2. Clear backoff; concurrent refreshes from Alice & Bob -> strictly 1 active fetch
+    feed.failure_count = 0
+    feed.next_fetch_at = datetime.now(UTC) - timedelta(minutes=1)
+    await db_session.commit()
+
+    task_alice = asyncio.create_task(
+        client.post(f"/api/v1/subscriptions/{alice_sub_id}/refresh", headers=alice_headers)
+    )
+    await fetch_entered.wait()
+
+    bob_resp = await client.post(
+        f"/api/v1/subscriptions/{bob_sub_id}/refresh", headers=bob_headers
+    )
+    assert bob_resp.status_code == 200
+    assert bob_resp.json()["status"] == "in_progress"
+
+    hold_fetch.set()
+    alice_resp = await task_alice
+    assert alice_resp.status_code == 200
+    assert alice_resp.json()["status"] == "updated"
+    assert poll_calls == 1

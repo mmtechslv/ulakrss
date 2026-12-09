@@ -308,12 +308,20 @@ async def test_smart_dashboard_refresh_worker_sse_pruning_and_cron(
     created_sched_1 = await enqueue_due_scheduled_dashboards(db_session, now=future_time)
     assert len(created_sched_1) == 1
     assert created_sched_1[0].trigger_type == "scheduled"
+    assert created_sched_1[0].scheduled_for is not None
 
     # Second run at same tick does not duplicate
     created_sched_2 = await enqueue_due_scheduled_dashboards(
         db_session, now=future_time + timedelta(minutes=5)
     )
     assert len(created_sched_2) == 0
+
+    # Advancing to the next hourly tick creates a new snapshot
+    created_sched_3 = await enqueue_due_scheduled_dashboards(
+        db_session, now=future_time + timedelta(hours=1)
+    )
+    assert len(created_sched_3) == 1
+    assert created_sched_3[0].scheduled_for != created_sched_1[0].scheduled_for
 
 
 async def test_interactive_chat_stream_retrieves_subscribed_entries_and_streams_sse(

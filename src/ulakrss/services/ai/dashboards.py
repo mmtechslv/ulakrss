@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from croniter import croniter
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.config import Settings, get_settings
@@ -166,35 +168,98 @@ async def prune_archived_snapshots(session: AsyncSession, dashboard: Dashboard) 
     return len(stale_ids)
 
 
+async def _finalize_snapshot(
+    session: AsyncSession,
+    *,
+    snapshot_id: UUID,
+    expected_token: UUID | None,
+    status: str,
+    content_json: dict[str, Any] | None,
+    source_entry_ids: list[str] | None = None,
+    model_used: str | None = None,
+    token_usage: dict[str, int] | None = None,
+) -> bool:
+    """Persist a snapshot result only if this caller still owns the active generating claim."""
+    token_clause = (
+        DashboardSnapshot.claim_token == expected_token
+        if expected_token is not None
+        else DashboardSnapshot.claim_token.is_(None)
+    )
+    values: dict[str, Any] = {
+        "status": status,
+        "content_json": content_json,
+        "claim_token": None,
+        "lease_expires_at": None,
+    }
+    if source_entry_ids is not None:
+        values["source_entry_ids"] = source_entry_ids
+    if model_used is not None:
+        values["model_used"] = model_used
+    if token_usage is not None:
+        values["token_usage"] = token_usage
+
+    res = await session.execute(
+        update(DashboardSnapshot)
+        .where(
+            DashboardSnapshot.id == snapshot_id,
+            DashboardSnapshot.status == "generating",
+            token_clause,
+        )
+        .values(**values)
+    )
+    if res.rowcount != 1:
+        logger.warning(
+            "Expired or superseded claim for snapshot=%s; discarding late result.",
+            snapshot_id,
+        )
+        return False
+
+    await session.commit()
+    return True
+
+
 async def generate_snapshot(
     session: AsyncSession,
     snapshot: DashboardSnapshot,
     *,
     settings: Settings | None = None,
     llm_client: LLMClient | None = None,
+    claim_token: UUID | None = None,
 ) -> DashboardSnapshot:
-    """Generate a single dashboard snapshot (invoked by the background worker)."""
+    """Generate a single dashboard snapshot while enforcing claim lease ownership."""
     cfg = settings or get_settings()
     client = llm_client or LiteLLMClient(settings=cfg)
+    snapshot_id = snapshot.id
+    snapshot_status = snapshot.status
+    snapshot_period_start = snapshot.period_start
+    snapshot_period_end = snapshot.period_end
+    expected_token = claim_token if claim_token is not None else snapshot.claim_token
 
     dashboard = await session.get(Dashboard, snapshot.dashboard_id)
     if dashboard is None:
-        snapshot.status = "failed"
-        snapshot.content_json = {"error": "Dashboard no longer exists."}
-        await session.commit()
+        await _finalize_snapshot(
+            session,
+            snapshot_id=snapshot_id,
+            expected_token=expected_token,
+            status="failed",
+            content_json={"error": "Dashboard no longer exists."},
+        )
+        await session.refresh(snapshot)
         return snapshot
 
-    snapshot.status = "generating"
-    await session.commit()
+    if snapshot_status == "pending":
+        snapshot.status = "generating"
+        await session.commit()
 
+    source_entry_ids: list[str] | None = None
     try:
         entries = await fetch_dashboard_entries(
             session,
             dashboard,
-            period_start=snapshot.period_start,
-            period_end=snapshot.period_end,
+            period_start=snapshot_period_start,
+            period_end=snapshot_period_end,
         )
-        snapshot.source_entry_ids = [str(entry.id) for entry in entries]
+        source_entry_ids = [str(entry.id) for entry in entries]
 
         if not entries:
             empty_digest = DashboardDigest(
@@ -205,12 +270,19 @@ async def generate_snapshot(
                 ],
                 citations=[],
             )
-            snapshot.content_json = empty_digest.model_dump(mode="json")
-            snapshot.model_used = "none"
-            snapshot.token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-            snapshot.status = "completed"
-            await session.commit()
-            await prune_archived_snapshots(session, dashboard)
+            owned = await _finalize_snapshot(
+                session,
+                snapshot_id=snapshot.id,
+                expected_token=expected_token,
+                status="completed",
+                content_json=empty_digest.model_dump(mode="json"),
+                source_entry_ids=source_entry_ids,
+                model_used="none",
+                token_usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            )
+            await session.refresh(snapshot)
+            if owned:
+                await prune_archived_snapshots(session, dashboard)
             return snapshot
 
         resolved_ai = await resolve_user_ai_config(
@@ -226,25 +298,44 @@ async def generate_snapshot(
         )
         sanitized_digest = _sanitize_digest_citations(digest, entries)
 
-        snapshot.content_json = sanitized_digest.model_dump(mode="json")
-        snapshot.model_used = resolved_ai.litellm_model
-        snapshot.token_usage = token_usage
-        snapshot.status = "completed"
-        await session.commit()
-        await prune_archived_snapshots(session, dashboard)
+        owned = await _finalize_snapshot(
+            session,
+            snapshot_id=snapshot_id,
+            expected_token=expected_token,
+            status="completed",
+            content_json=sanitized_digest.model_dump(mode="json"),
+            source_entry_ids=source_entry_ids,
+            model_used=resolved_ai.litellm_model,
+            token_usage=token_usage,
+        )
+        await session.refresh(snapshot)
+        if owned:
+            await prune_archived_snapshots(session, dashboard)
         return snapshot
 
     except (AIConfigMissingError, LLMServiceError, ValueError) as exc:
-        snapshot.status = "failed"
-        snapshot.content_json = {"error": str(exc)}
-        await session.commit()
-        logger.warning("Snapshot generation failed (snapshot=%s): %s", snapshot.id, exc)
+        await _finalize_snapshot(
+            session,
+            snapshot_id=snapshot_id,
+            expected_token=expected_token,
+            status="failed",
+            content_json={"error": str(exc)},
+            source_entry_ids=source_entry_ids,
+        )
+        await session.refresh(snapshot)
+        logger.warning("Snapshot generation failed (snapshot=%s): %s", snapshot_id, exc)
         return snapshot
     except Exception as exc:
-        snapshot.status = "failed"
-        snapshot.content_json = {"error": f"Unexpected error: {type(exc).__name__}"}
-        await session.commit()
-        logger.exception("Unexpected error generating snapshot %s", snapshot.id)
+        await _finalize_snapshot(
+            session,
+            snapshot_id=snapshot_id,
+            expected_token=expected_token,
+            status="failed",
+            content_json={"error": f"Unexpected error: {type(exc).__name__}"},
+            source_entry_ids=source_entry_ids,
+        )
+        await session.refresh(snapshot)
+        logger.exception("Unexpected error generating snapshot %s", snapshot_id)
         return snapshot
 
 
@@ -254,6 +345,8 @@ async def enqueue_dashboard_snapshot(
     *,
     trigger_type: str = "on_demand",
     now: datetime | None = None,
+    scheduled_for: datetime | None = None,
+    commit: bool = True,
 ) -> DashboardSnapshot:
     """Create a pending DashboardSnapshot row for worker processing."""
     period_end = now or utcnow()
@@ -262,13 +355,17 @@ async def enqueue_dashboard_snapshot(
         dashboard_id=dashboard.id,
         period_start=period_start,
         period_end=period_end,
+        scheduled_for=scheduled_for,
         trigger_type=trigger_type,
         status="pending",
         created_at=period_end,
     )
     session.add(snapshot)
-    await session.commit()
-    await session.refresh(snapshot)
+    if commit:
+        await session.commit()
+        await session.refresh(snapshot)
+    else:
+        await session.flush()
     return snapshot
 
 
@@ -277,11 +374,13 @@ async def enqueue_due_scheduled_dashboards(
     *,
     now: datetime | None = None,
 ) -> list[DashboardSnapshot]:
-    """Queue scheduled snapshots for opt-in cron dashboards whose last tick has not run yet."""
+    """Queue deduplicated scheduled snapshots keyed uniquely on (dashboard_id, scheduled_for)."""
     current_time = now or utcnow()
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=UTC)
     stmt = select(Dashboard).where(
         Dashboard.auto_schedule_enabled.is_(True),
-        Dashboard.schedule_cron.is_not(None),
+        Dashboard.schedule_cron.is_(None).is_(False),
     )
     dashboards = list((await session.execute(stmt)).scalars().all())
 
@@ -292,7 +391,9 @@ async def enqueue_due_scheduled_dashboards(
 
         last_due_tick = croniter(dashboard.schedule_cron, current_time).get_prev(datetime)
         if last_due_tick.tzinfo is None:
-            last_due_tick = last_due_tick.replace(tzinfo=current_time.tzinfo)
+            last_due_tick = last_due_tick.replace(tzinfo=UTC)
+        else:
+            last_due_tick = last_due_tick.astimezone(UTC)
 
         # Do not retroactively trigger for ticks before the dashboard existed.
         if last_due_tick < dashboard.created_at:
@@ -303,19 +404,37 @@ async def enqueue_due_scheduled_dashboards(
             .where(
                 DashboardSnapshot.dashboard_id == dashboard.id,
                 DashboardSnapshot.trigger_type == "scheduled",
-                DashboardSnapshot.period_end >= last_due_tick,
+                or_(
+                    DashboardSnapshot.scheduled_for == last_due_tick,
+                    and_(
+                        DashboardSnapshot.scheduled_for.is_(None),
+                        DashboardSnapshot.period_end >= last_due_tick,
+                    ),
+                ),
             )
             .limit(1)
         )
         if (await session.execute(existing_stmt)).scalar_one_or_none() is not None:
             continue
 
-        snapshot = await enqueue_dashboard_snapshot(
-            session,
-            dashboard,
-            trigger_type="scheduled",
-            now=current_time,
-        )
-        created.append(snapshot)
+        try:
+            async with session.begin_nested():
+                snapshot = await enqueue_dashboard_snapshot(
+                    session,
+                    dashboard,
+                    trigger_type="scheduled",
+                    now=current_time,
+                    scheduled_for=last_due_tick,
+                    commit=False,
+                )
+            created.append(snapshot)
+        except IntegrityError:
+            # Competing worker inserted the snapshot for this (dashboard_id, scheduled_for) tick.
+            continue
+
+    if created:
+        await session.commit()
+        for snap in created:
+            await session.refresh(snap)
 
     return created
