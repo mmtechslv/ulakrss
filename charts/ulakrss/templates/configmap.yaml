@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ulakrss.fullname" . }}-config
+  labels:
+    {{- include "ulakrss.labels" . | nindent 4 }}
+data:
+  APP_BASE_URL: {{ .Values.config.appBaseUrl | quote }}
+  SESSION_COOKIE_SECURE: {{ .Values.config.sessionCookieSecure | quote }}
+  OIDC_ISSUER_URL: {{ .Values.config.oidcIssuerUrl | quote }}
+  OIDC_CLIENT_ID: {{ .Values.config.oidcClientId | quote }}
+  OIDC_SCOPES: {{ .Values.config.oidcScopes | quote }}
+  MOBILE_OIDC_REDIRECT_URIS: {{ .Values.config.mobileOidcRedirectUris | quote }}
+  WORKER_POLL_INTERVAL_SECONDS: {{ .Values.config.workerPollIntervalSeconds | quote }}
+  FEED_DEFAULT_REFRESH_MINUTES: {{ .Values.config.feedDefaultRefreshMinutes | quote }}
+  ARCHIVE_GLOBAL_AUTO_ENABLED: {{ .Values.config.archiveGlobalAutoEnabled | quote }}
+  ARCHIVE_STORAGE_BACKEND: {{ .Values.archiveStorage.mode | quote }}
+  {{- if eq .Values.archiveStorage.mode "filesystem" }}
+  ARCHIVE_LOCAL_PATH: {{ .Values.archiveStorage.filesystem.mountPath | quote }}
+  {{- else if eq .Values.archiveStorage.mode "s3" }}
+  S3_ENDPOINT_URL: {{ .Values.archiveStorage.s3.endpointUrl | quote }}
+  S3_BUCKET: {{ .Values.archiveStorage.s3.bucket | quote }}
+  S3_REGION: {{ .Values.archiveStorage.s3.region | quote }}
+  {{- end }}

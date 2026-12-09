@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ulakrss.fullname" . }}-worker
+  labels:
+    {{- include "ulakrss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "ulakrss.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "ulakrss.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "ulakrss.worker"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "ulakrss.fullname" . }}-config
+            - secretRef:
+                name: {{ include "ulakrss.secretName" . }}
+            {{- if and (eq .Values.archiveStorage.mode "s3") .Values.archiveStorage.s3.existingSecret }}
+            - secretRef:
+                name: {{ .Values.archiveStorage.s3.existingSecret }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          {{- if eq .Values.archiveStorage.mode "filesystem" }}
+          volumeMounts:
+            - name: archives
+              mountPath: {{ .Values.archiveStorage.filesystem.mountPath }}
+          {{- end }}
+      {{- if eq .Values.archiveStorage.mode "filesystem" }}
+      volumes:
+        - name: archives
+          persistentVolumeClaim:
+            claimName: {{ include "ulakrss.archivePvcName" . }}
+      {{- end }}

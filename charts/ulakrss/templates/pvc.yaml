@@ -1,0 +1,17 @@
+{{- if and (eq .Values.archiveStorage.mode "filesystem") (not .Values.archiveStorage.filesystem.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "ulakrss.archivePvcName" . }}
+  labels:
+    {{- include "ulakrss.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.archiveStorage.filesystem.accessModes | nindent 4 }}
+  {{- if .Values.archiveStorage.filesystem.storageClass }}
+  storageClassName: {{ .Values.archiveStorage.filesystem.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.archiveStorage.filesystem.size }}
+{{- end }}

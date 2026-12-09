@@ -1,0 +1,98 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from ulakrss import __version__
+
+
+class Settings(BaseSettings):
+    """Central settings for both the API server and background worker."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "UlakRSS"
+    app_base_url: str = "http://localhost:8000"
+    debug: bool = False
+
+    # Dual-DB configuration: SQLite (default) or PostgreSQL (postgresql+asyncpg://...)
+    database_url: str = "sqlite+aiosqlite:///./data/ulakrss.db"
+    db_echo: bool = False
+
+    # Security & Encryption (Fernet key; never logged)
+    encryption_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="URL-safe base64 32-byte Fernet key for encrypting secrets & cookies.",
+    )
+    session_cookie_name: str = "ulakrss_session"
+    session_cookie_secure: bool = True
+    session_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 days
+    oidc_state_cookie_name: str = "ulakrss_oidc_state"
+    oidc_state_ttl_seconds: int = 600  # 10 minutes
+
+    # OIDC Discovery & Client Configuration
+    oidc_issuer_url: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: SecretStr | None = None
+    oidc_redirect_uri: str | None = None
+    oidc_scopes: str = "openid email profile"
+
+    # Mobile / Flutter JWT & Rotating Refresh Token Configuration
+    mobile_oidc_redirect_uris: str = "ulakrss://auth/callback"
+    jwt_access_ttl_seconds: int = 900  # 15 minutes
+    refresh_token_ttl_seconds: int = 60 * 60 * 24 * 30  # 30 days
+
+    # Worker & Polite Feed Polling Configuration
+    worker_poll_interval_seconds: int = 30
+    feed_default_refresh_minutes: int = 15
+    feed_max_backoff_minutes: int = 24 * 60
+    feed_fetch_batch_size: int = 10
+    http_timeout_seconds: float = 15.0
+    http_max_redirects: int = 5
+    http_max_response_bytes: int = 10 * 1024 * 1024  # 10 MiB
+    http_user_agent: str = f"UlakRSS/{__version__} (+https://github.com/mmtechslv/ulakrss)"
+
+    # Opt-In Web Page PDF Archiving (docs/SPEC.md Section 8)
+    archive_global_auto_enabled: bool = False
+    archive_storage_backend: str = "filesystem"  # "filesystem" | "s3"
+    archive_local_path: str = "./data/archives"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str = "us-east-1"
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
+
+    @property
+    def is_postgres(self) -> bool:
+        return self.database_url.startswith("postgresql")
+
+    @property
+    def effective_oidc_redirect_uri(self) -> str:
+        if self.oidc_redirect_uri:
+            return self.oidc_redirect_uri
+        return f"{self.app_base_url.rstrip('/')}/api/v1/auth/oidc/callback"
+
+    @property
+    def allowed_mobile_redirect_uris(self) -> set[str]:
+        return {
+            item.strip()
+            for item in self.mobile_oidc_redirect_uris.split(",")
+            if item.strip()
+        }
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings."""
+    return Settings()

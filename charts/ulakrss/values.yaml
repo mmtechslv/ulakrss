@@ -1,0 +1,106 @@
+image:
+  repository: ghcr.io/mmtechslv/ulakrss
+  pullPolicy: IfNotPresent
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+api:
+  replicaCount: 2
+  port: 8000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+
+worker:
+  # Scale > 1 only when using PostgreSQL (FOR UPDATE SKIP LOCKED). Keep 1 for SQLite.
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    # Required for Server-Sent Events (/api/v1/snapshots/{id}/stream & /api/v1/chat/stream)
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+  hosts:
+    - host: ulakrss.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+config:
+  appBaseUrl: "https://ulakrss.local"
+  sessionCookieSecure: true
+  oidcIssuerUrl: ""
+  oidcClientId: ""
+  oidcScopes: "openid email profile"
+  mobileOidcRedirectUris: "ulakrss://auth/callback"
+  workerPollIntervalSeconds: 30
+  feedDefaultRefreshMinutes: 15
+  archiveGlobalAutoEnabled: false
+
+# Secrets can be supplied via an existing Kubernetes Secret or inline values.
+secrets:
+  existingSecret: ""
+  # Keys expected in existingSecret (or created when existingSecret is empty):
+  # DATABASE_URL, ENCRYPTION_KEY, OIDC_CLIENT_SECRET
+  databaseUrl: ""
+  encryptionKey: ""
+  oidcClientSecret: ""
+
+# Optional PostgreSQL Bitnami subchart (recommended when not using an external managed DB)
+postgresql:
+  enabled: false
+  auth:
+    username: ulakrss
+    database: ulakrss
+    password: "change-me-in-production"
+
+# Pluggable Web Page PDF Archive Storage (docs/SPEC.md Section 8 & 10)
+archiveStorage:
+  # "filesystem" (mounts PVC at /data/archives) or "s3" (100% stateless pods)
+  mode: filesystem
+  filesystem:
+    mountPath: /data/archives
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteMany
+    size: 10Gi
+  s3:
+    endpointUrl: ""
+    bucket: ""
+    region: "us-east-1"
+    # Existing secret containing S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY
+    existingSecret: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop:
+      - ALL
