@@ -38,8 +38,76 @@ class Base(DeclarativeBase):
 
 
 # ---------------------------------------------------------------------------
-# Identity & Access
+# Identity, Access & Global Admin AI Governance
 # ---------------------------------------------------------------------------
+
+
+class GlobalAIConfig(Base):
+    """Administrator-configured LLM provider reusable globally or per managed group."""
+
+    __tablename__ = "global_ai_configs"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class AIGroup(Base):
+    """Dedicated admin-managed AI group binding members to admin-configured models."""
+
+    __tablename__ = "ai_groups"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_config_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("global_ai_configs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    tagging_method: Mapped[str] = mapped_column(String(32), nullable=False, default="inherit")
+    tagging_ai_config_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("global_ai_configs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    tagging_model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class SystemSettings(Base):
+    """Singleton deployment-wide AI and article auto-tagging configuration."""
+
+    __tablename__ = "system_settings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    default_global_ai_config_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("global_ai_configs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    tagging_method: Mapped[str] = mapped_column(String(32), nullable=False, default="yake")
+    tagging_ai_config_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("global_ai_configs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    tagging_model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tagging_max_tags: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
 
 
 class User(Base):
@@ -54,7 +122,20 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="user")
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    ai_managed_by_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ai_group_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("ai_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    tagging_method: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    tagging_ai_config_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    tagging_model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tagging_max_tags: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+
+    ai_group: Mapped[AIGroup | None] = relationship("AIGroup", foreign_keys=[ai_group_id])
 
     api_tokens: Mapped[list["UserAPIToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -170,6 +251,7 @@ class Entry(Base):
     author: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content_html: Mapped[str] = mapped_column(Text, nullable=False, default="")
     content_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tags: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
     published_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
@@ -212,6 +294,7 @@ class UserEntryState(Base):
     )
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_starred: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ai_tags: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
     )

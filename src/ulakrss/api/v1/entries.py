@@ -20,9 +20,16 @@ from ulakrss.schemas.feeds import (
     EntryStateRead,
     EntryStateUpdate,
     EntryStatsRead,
+    TagCountRead,
 )
 
 router = APIRouter(prefix="/entries", tags=["entries"])
+
+
+def _effective_entry_tags(entry: Entry, state: UserEntryState | None) -> list[str]:
+    if state is not None and state.ai_tags:
+        return list(state.ai_tags)
+    return list(entry.tags or [])
 
 
 def _row_to_entry_read(
@@ -41,6 +48,7 @@ def _row_to_entry_read(
         author=entry.author,
         content_html=entry.content_html,
         content_text=entry.content_text,
+        tags=_effective_entry_tags(entry, state),
         published_at=entry.published_at,
         created_at=entry.created_at,
         is_read=state.is_read if state is not None else False,
@@ -54,6 +62,7 @@ async def list_entries(
     cursor: str | None = Query(default=None),
     feed_id: UUID | None = Query(default=None),
     category: str | None = Query(default=None, max_length=128),
+    tag: str | None = Query(default=None, max_length=64),
     unread_only: bool = Query(default=False),
     starred_only: bool = Query(default=False),
     q: str | None = Query(default=None, min_length=1, max_length=256),
@@ -61,6 +70,10 @@ async def list_entries(
     session: AsyncSession = Depends(get_db_session),
 ) -> CursorPage[EntryRead]:
     """List or full-text search entries across the current user's subscriptions."""
+    normalized_tag = tag.strip().lower() if tag else None
+    if normalized_tag == "":
+        normalized_tag = None
+
     if q:
         search_repo = get_search_repository(session)
         matched_ids = await search_repo.search_entry_ids(
@@ -68,7 +81,7 @@ async def list_entries(
             user_id=auth.user.id,
             query=q,
             feed_id=feed_id,
-            limit=limit,
+            limit=limit * 3 if normalized_tag else limit,
         )
         if not matched_ids:
             return CursorPage(items=[], next_cursor=None, has_more=False)
@@ -103,9 +116,16 @@ async def list_entries(
 
         rows = (await session.execute(stmt)).all()
         by_id = {entry.id: (entry, feed, sub, state) for entry, feed, sub, state in rows}
-        ordered_items = [
-            _row_to_entry_read(*by_id[eid]) for eid in matched_ids if eid in by_id
-        ]
+        ordered_items = []
+        for eid in matched_ids:
+            if eid not in by_id:
+                continue
+            row = by_id[eid]
+            if normalized_tag and normalized_tag not in _effective_entry_tags(row[0], row[3]):
+                continue
+            ordered_items.append(_row_to_entry_read(*row))
+            if len(ordered_items) >= limit:
+                break
         return CursorPage(items=ordered_items, next_cursor=None, has_more=False)
 
     stmt = (
@@ -153,11 +173,22 @@ async def list_entries(
             )
         )
 
-    stmt = stmt.order_by(Entry.published_at.desc(), Entry.id.desc()).limit(limit + 1)
-    rows = (await session.execute(stmt)).all()
+    stmt = stmt.order_by(Entry.published_at.desc(), Entry.id.desc())
+    if normalized_tag is not None:
+        # Dialect-safe filtering preserving cursor pagination across SQLite and PostgreSQL.
+        all_rows = (await session.execute(stmt)).all()
+        matched_rows = [
+            row
+            for row in all_rows
+            if normalized_tag in _effective_entry_tags(row[0], row[3])
+        ]
+        has_more = len(matched_rows) > limit
+        page_rows = matched_rows[:limit]
+    else:
+        rows = (await session.execute(stmt.limit(limit + 1))).all()
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
 
-    has_more = len(rows) > limit
-    page_rows = rows[:limit]
     items = [_row_to_entry_read(entry, feed, sub, state) for entry, feed, sub, state in page_rows]
 
     next_cursor = None
@@ -166,6 +197,40 @@ async def list_entries(
         next_cursor = encode_entry_cursor(last_entry.published_at, last_entry.id)
 
     return CursorPage(items=items, next_cursor=next_cursor, has_more=has_more)
+
+
+@router.get("/tags", response_model=list[TagCountRead])
+async def list_entry_tags(
+    limit: int = Query(default=50, ge=1, le=200),
+    auth: AuthContext = Depends(require_scope("feeds:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[TagCountRead]:
+    """Return top article tags and counts across the authenticated user's subscriptions."""
+    stmt = (
+        select(Entry, UserEntryState)
+        .join(
+            Subscription,
+            and_(
+                Subscription.feed_id == Entry.feed_id,
+                Subscription.user_id == auth.user.id,
+            ),
+        )
+        .outerjoin(
+            UserEntryState,
+            and_(
+                UserEntryState.entry_id == Entry.id,
+                UserEntryState.user_id == auth.user.id,
+            ),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    counts: dict[str, int] = {}
+    for entry, state in rows:
+        for t in _effective_entry_tags(entry, state):
+            counts[t] = counts.get(t, 0) + 1
+
+    sorted_tags = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
+    return [TagCountRead(tag=t, count=c) for t, c in sorted_tags]
 
 
 @router.post("/mark-read", response_model=BulkMarkReadResponse)

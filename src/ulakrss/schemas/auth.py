@@ -15,6 +15,11 @@ class UserRead(BaseModel):
     email: str | None = None
     display_name: str | None = None
     role: str
+    ai_managed_by_admin: bool = False
+    ai_group_id: UUID | None = None
+    ai_group_name: str | None = None
+    effective_ai_label: str | None = None
+    effective_tagging_method: str = "yake"
     last_login_at: datetime | None = None
     created_at: datetime
 
@@ -80,9 +85,19 @@ class AdminUserRead(BaseModel):
     email: str | None = None
     display_name: str | None = None
     role: str
+    ai_managed_by_admin: bool = False
+    ai_group_id: UUID | None = None
+    ai_group_name: str | None = None
     has_logged_in: bool
     last_login_at: datetime | None = None
     created_at: datetime
+
+
+class AdminUserAIManagementUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ai_managed_by_admin: bool | None = None
+    ai_group_id: UUID | None = None
 
 
 class AdminUserListResponse(BaseModel):

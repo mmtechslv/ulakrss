@@ -24,7 +24,15 @@ from ulakrss.core.security import (
     hash_pat,
     mint_mobile_access_token,
 )
-from ulakrss.db.models import RefreshToken, User, UserAPIToken, utcnow
+from ulakrss.db.models import (
+    AIGroup,
+    GlobalAIConfig,
+    RefreshToken,
+    SystemSettings,
+    User,
+    UserAPIToken,
+    utcnow,
+)
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.auth import (
     APITokenCreate,
@@ -35,6 +43,7 @@ from ulakrss.schemas.auth import (
     MobileTokenPairResponse,
     UserRead,
 )
+from ulakrss.services.tagging import is_user_ai_managed, resolve_effective_tagging_summary
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -165,10 +174,61 @@ async def logout(
     )
 
 
+async def _build_user_read(session: AsyncSession, user: User) -> UserRead:
+    managed = is_user_ai_managed(user)
+    group_name: str | None = None
+    effective_ai_label: str | None = None
+
+    if managed:
+        global_cfg: GlobalAIConfig | None = None
+        if user.ai_group_id is not None:
+            group = await session.get(AIGroup, user.ai_group_id)
+            if group is not None:
+                group_name = group.name
+                if group.ai_config_id is not None:
+                    global_cfg = await session.get(GlobalAIConfig, group.ai_config_id)
+        if global_cfg is None:
+            sys_settings = await session.get(SystemSettings, "default")
+            if sys_settings and sys_settings.default_global_ai_config_id:
+                global_cfg = await session.get(
+                    GlobalAIConfig, sys_settings.default_global_ai_config_id
+                )
+        if global_cfg is None:
+            stmt = (
+                select(GlobalAIConfig)
+                .where(GlobalAIConfig.is_default.is_(True))
+                .order_by(GlobalAIConfig.updated_at.desc())
+                .limit(1)
+            )
+            global_cfg = (await session.execute(stmt)).scalar_one_or_none()
+        if global_cfg is not None:
+            effective_ai_label = (
+                f"{global_cfg.name} ({global_cfg.provider}/{global_cfg.model_name})"
+            )
+
+    tagging_summary = await resolve_effective_tagging_summary(session, user)
+    return UserRead(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        role=user.role,
+        ai_managed_by_admin=managed,
+        ai_group_id=user.ai_group_id,
+        ai_group_name=group_name,
+        effective_ai_label=effective_ai_label,
+        effective_tagging_method=tagging_summary,
+        last_login_at=user.last_login_at,
+        created_at=user.created_at,
+    )
+
+
 @router.get("/me", response_model=UserRead)
-async def get_me(current_user: User = Depends(get_current_user)) -> UserRead:
-    """Return the authenticated user's profile."""
-    return UserRead.model_validate(current_user)
+async def get_me(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> UserRead:
+    """Return the authenticated user's profile and effective AI governance state."""
+    return await _build_user_read(session, current_user)
 
 
 @router.get("/tokens", response_model=list[APITokenRead])

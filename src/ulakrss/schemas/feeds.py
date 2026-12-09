@@ -72,10 +72,16 @@ class EntryRead(BaseModel):
     author: str | None = None
     content_html: str
     content_text: str
+    tags: list[str] = Field(default_factory=list)
     published_at: datetime
     created_at: datetime
     is_read: bool = False
     is_starred: bool = False
+
+
+class TagCountRead(BaseModel):
+    tag: str
+    count: int
 
 
 class BulkMarkReadRequest(BaseModel):

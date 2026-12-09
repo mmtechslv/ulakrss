@@ -15,6 +15,7 @@ from ulakrss.core.ssrf import ResolverFn, ResponseTooLargeError, SSRFBlockedErro
 from ulakrss.db.models import Entry, Feed, Subscription, utcnow
 from ulakrss.services.archive.service import enqueue_entry_archive
 from ulakrss.services.feed_parser import parse_feed_document
+from ulakrss.services.tagging import tag_entry_for_global_ingestion
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +172,7 @@ async def poll_feed(
                 content_text=item.content_text,
                 published_at=item.published_at,
             )
+            await tag_entry_for_global_ingestion(session, entry, settings=cfg)
             session.add(entry)
             new_entries.append(entry)
 
