@@ -21,7 +21,72 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # 1. Identity & Access
+    # 1. Identity, Access & Global Admin AI Governance
+    op.create_table(
+        "global_ai_configs",
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("name", sa.String(length=128), nullable=False),
+        sa.Column("provider", sa.String(length=64), nullable=False),
+        sa.Column("model_name", sa.String(length=128), nullable=False),
+        sa.Column("base_url", sa.String(length=512), nullable=True),
+        sa.Column("encrypted_api_key", sa.Text(), nullable=True),
+        sa.Column("is_default", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column("created_at", UTCDateTime(), nullable=False),
+        sa.Column("updated_at", UTCDateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("id", name="pk_global_ai_configs"),
+    )
+
+    op.create_table(
+        "ai_groups",
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("name", sa.String(length=128), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column("ai_config_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_method", sa.String(length=32), nullable=False, server_default="inherit"),
+        sa.Column("tagging_ai_config_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_model_override", sa.String(length=128), nullable=True),
+        sa.Column("created_at", UTCDateTime(), nullable=False),
+        sa.Column("updated_at", UTCDateTime(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["ai_config_id"],
+            ["global_ai_configs.id"],
+            name="fk_ai_groups_ai_config_id_global_ai_configs",
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tagging_ai_config_id"],
+            ["global_ai_configs.id"],
+            name="fk_ai_groups_tagging_ai_config_id_global_ai_configs",
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("id", name="pk_ai_groups"),
+        sa.UniqueConstraint("name", name="uq_ai_groups_name"),
+    )
+
+    op.create_table(
+        "system_settings",
+        sa.Column("id", sa.String(length=32), nullable=False),
+        sa.Column("default_global_ai_config_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_method", sa.String(length=32), nullable=False, server_default="yake"),
+        sa.Column("tagging_ai_config_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_model_override", sa.String(length=128), nullable=True),
+        sa.Column("tagging_max_tags", sa.Integer(), nullable=False, server_default="5"),
+        sa.Column("updated_at", UTCDateTime(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["default_global_ai_config_id"],
+            ["global_ai_configs.id"],
+            name="fk_system_settings_default_global_ai_config_id",
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tagging_ai_config_id"],
+            ["global_ai_configs.id"],
+            name="fk_system_settings_tagging_ai_config_id",
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("id", name="pk_system_settings"),
+    )
+
     op.create_table(
         "users",
         sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
@@ -32,11 +97,26 @@ def upgrade() -> None:
         sa.Column("role", sa.String(length=32), nullable=False, server_default="user"),
         sa.Column("password_hash", sa.String(length=255), nullable=True),
         sa.Column("last_login_at", UTCDateTime(), nullable=True),
+        sa.Column(
+            "ai_managed_by_admin", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
+        sa.Column("ai_group_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_method", sa.String(length=32), nullable=False, server_default="default"),
+        sa.Column("tagging_ai_config_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("tagging_model_override", sa.String(length=128), nullable=True),
+        sa.Column("tagging_max_tags", sa.Integer(), nullable=False, server_default="5"),
         sa.Column("created_at", UTCDateTime(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["ai_group_id"],
+            ["ai_groups.id"],
+            name="fk_users_ai_group_id_ai_groups",
+            ondelete="SET NULL",
+        ),
         sa.PrimaryKeyConstraint("id", name="pk_users"),
         sa.UniqueConstraint("oidc_issuer", "oidc_sub", name="uq_users_oidc_identity"),
     )
     op.create_index("ix_users_email", "users", ["email"], unique=False)
+    op.create_index("ix_users_ai_group_id", "users", ["ai_group_id"], unique=False)
 
     op.create_table(
         "user_api_tokens",
@@ -124,6 +204,7 @@ def upgrade() -> None:
         sa.Column("author", sa.String(length=255), nullable=True),
         sa.Column("content_html", sa.Text(), nullable=False, server_default=""),
         sa.Column("content_text", sa.Text(), nullable=False, server_default=""),
+        sa.Column("tags", JSONBVariant, nullable=False),
         sa.Column("published_at", UTCDateTime(), nullable=False),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -165,6 +246,7 @@ def upgrade() -> None:
         sa.Column("entry_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("is_read", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("is_starred", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column("ai_tags", JSONBVariant, nullable=True),
         sa.Column("updated_at", UTCDateTime(), nullable=False),
         sa.ForeignKeyConstraint(
             ["user_id"],
@@ -371,3 +453,6 @@ def downgrade() -> None:
     op.drop_table("refresh_tokens")
     op.drop_table("user_api_tokens")
     op.drop_table("users")
+    op.drop_table("system_settings")
+    op.drop_table("ai_groups")
+    op.drop_table("global_ai_configs")

@@ -305,3 +305,58 @@ class LiteLLMClient:
             _ACTIVE_ALLOWED_ENDPOINTS_VAR.reset(allowed_token)
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         return True, elapsed_ms, None
+
+    async def generate_tags(
+        self,
+        config: ResolvedLLMConfig,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> list[str]:
+        """Generate short topic tags using a small/mini LLM with outbound policy checks."""
+        allowed = await self._validate_outbound_config(config)
+        kwargs: dict[str, Any] = {
+            "model": config.litellm_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "max_tokens": 160,
+            "temperature": 0.1,
+        }
+        if config.api_key:
+            kwargs["api_key"] = config.api_key
+        if config.base_url:
+            kwargs["api_base"] = config.base_url
+
+        allowed_token = _ACTIVE_ALLOWED_ENDPOINTS_VAR.set(allowed)
+        resolver_token = _ACTIVE_RESOLVER_VAR.set(self._resolver)
+        try:
+            response = await litellm.acompletion(**kwargs)
+        except SSRFBlockedError as exc:
+            raise LLMServiceError(f"LLM endpoint blocked by outbound policy: {exc}") from exc
+        except Exception as exc:
+            if isinstance(exc.__cause__, SSRFBlockedError) or isinstance(
+                exc.__context__, SSRFBlockedError
+            ):
+                raise LLMServiceError("LLM endpoint blocked by outbound policy.") from exc
+            raise LLMServiceError(
+                f"LLM tagging failed ({config.litellm_model}): {type(exc).__name__}"
+            ) from exc
+        finally:
+            _ACTIVE_RESOLVER_VAR.reset(resolver_token)
+            _ACTIVE_ALLOWED_ENDPOINTS_VAR.reset(allowed_token)
+
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            return []
+        content = getattr(choices[0].message, "content", None)
+        if not content or not isinstance(content, str):
+            return []
+
+        data = _extract_json_object(content)
+        raw_tags = data.get("tags")
+        if not isinstance(raw_tags, list):
+            return []
+        return [str(item) for item in raw_tags if isinstance(item, str)]

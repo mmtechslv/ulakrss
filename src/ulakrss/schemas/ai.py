@@ -61,6 +61,128 @@ class AIConfigTestResponse(BaseModel):
     error: str | None = None
 
 
+class UserTaggingSettingsRead(BaseModel):
+    managed_by_admin: bool
+    tagging_method: Literal["default", "yake", "ai"]
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = None
+    tagging_max_tags: int
+    effective_method: str
+
+
+class UserTaggingSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tagging_method: Literal["default", "yake", "ai"] | None = None
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = Field(default=None, max_length=128)
+    tagging_max_tags: int | None = Field(default=None, ge=1, le=10)
+
+
+class RetagResponse(BaseModel):
+    tagged_count: int
+
+
+# ---------------------------------------------------------------------------
+# Admin Global AI Providers, Groups & System Tagging Governance
+# ---------------------------------------------------------------------------
+
+
+class GlobalAIConfigCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    provider: str = Field(min_length=1, max_length=64)
+    model_name: str = Field(min_length=1, max_length=128)
+    base_url: HttpUrl | None = None
+    api_key: SecretStr | None = None
+    is_default: bool = False
+
+
+class GlobalAIConfigUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    provider: str | None = Field(default=None, min_length=1, max_length=64)
+    model_name: str | None = Field(default=None, min_length=1, max_length=128)
+    base_url: HttpUrl | None = None
+    api_key: SecretStr | None = None
+    is_default: bool | None = None
+
+
+class GlobalAIConfigRead(BaseModel):
+    id: UUID
+    name: str
+    provider: str
+    model_name: str
+    base_url: str | None = None
+    has_api_key: bool
+    is_default: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class AIGroupCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=1000)
+    ai_config_id: UUID | None = None
+    tagging_method: Literal["inherit", "yake", "ai"] = "inherit"
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = Field(default=None, max_length=128)
+
+
+class AIGroupUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=1000)
+    ai_config_id: UUID | None = None
+    tagging_method: Literal["inherit", "yake", "ai"] | None = None
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = Field(default=None, max_length=128)
+
+
+class AIGroupRead(BaseModel):
+    id: UUID
+    name: str
+    description: str | None = None
+    ai_config_id: UUID | None = None
+    tagging_method: str
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = None
+    member_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class SystemAISettingsRead(BaseModel):
+    default_global_ai_config_id: UUID | None = None
+    tagging_method: Literal["yake", "ai"]
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = None
+    tagging_max_tags: int
+    updated_at: datetime
+
+
+class SystemAISettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    default_global_ai_config_id: UUID | None = None
+    tagging_method: Literal["yake", "ai"] | None = None
+    tagging_ai_config_id: UUID | None = None
+    tagging_model_override: str | None = Field(default=None, max_length=128)
+    tagging_max_tags: int | None = Field(default=None, ge=1, le=10)
+
+
+class GlobalRetagRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=200)
+    only_untagged: bool = False
+
+
 # ---------------------------------------------------------------------------
 # Structured LLM Dashboard Digest Output (docs/SPEC.md Section 6)
 # ---------------------------------------------------------------------------

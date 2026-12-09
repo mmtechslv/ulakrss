@@ -15,10 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.security import SecretBox
 from ulakrss.db.models import (
+    AIGroup,
     Dashboard,
     DashboardSnapshot,
     Entry,
     Subscription,
+    User,
     UserAIConfig,
     utcnow,
 )
@@ -31,6 +33,7 @@ from ulakrss.services.ai.llm import (
     build_litellm_model,
 )
 from ulakrss.services.ai.prompts import DASHBOARD_SYSTEM_PROMPT, build_dashboard_user_prompt
+from ulakrss.services.tagging import is_user_ai_managed, resolve_global_ai_config
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +49,31 @@ async def resolve_user_ai_config(
     settings: Settings | None = None,
     ai_config_id: UUID | None = None,
 ) -> ResolvedLLMConfig:
-    """Load and decrypt a user's BYOK AI configuration without logging secrets."""
+    """Load effective LLM config for either an admin-managed user or an independent BYOK user."""
+    user = (
+        await session.execute(
+            select(User).where(User.id == user_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if user is not None and is_user_ai_managed(user):
+        group_cfg_id: UUID | None = None
+        if user.ai_group_id is not None:
+            group = await session.get(AIGroup, user.ai_group_id)
+            if group is not None:
+                group_cfg_id = group.ai_config_id
+
+        resolved_global = await resolve_global_ai_config(
+            session,
+            config_id=group_cfg_id,
+            settings=settings,
+        )
+        if resolved_global is None:
+            raise AIConfigMissingError(
+                "Your AI provider is managed by an administrator, "
+                "but no global AI model is configured yet."
+            )
+        return resolved_global
+
     stmt = select(UserAIConfig).where(UserAIConfig.user_id == user_id)
     if ai_config_id is not None:
         stmt = stmt.where(UserAIConfig.id == ai_config_id)
