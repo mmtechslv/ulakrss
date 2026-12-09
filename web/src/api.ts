@@ -28,6 +28,37 @@ export interface AdminUserList {
   max_delegated_admins: number;
 }
 
+export interface JobQueueSummary {
+  pending: number;
+  generating: number;
+  completed: number;
+  failed: number;
+}
+
+export interface FeedHealthItem {
+  id: string;
+  url: string;
+  title: string | null;
+  subscriber_count: number;
+  entry_count: number;
+  failure_count: number;
+  last_fetched_at: string | null;
+  next_fetch_at: string;
+  is_due: boolean;
+}
+
+export interface AdminDiagnostics {
+  database_dialect: string;
+  total_users: number;
+  total_feeds: number;
+  total_entries: number;
+  failing_feeds_count: number;
+  due_feeds_count: number;
+  snapshots: JobQueueSummary;
+  archives: JobQueueSummary;
+  feeds: FeedHealthItem[];
+}
+
 export interface Feed {
   id: string;
   url: string;
@@ -251,6 +282,16 @@ export class UlakClient {
   revokeDelegatedAdmin(userId: string): Promise<AdminUser> {
     return this.request<AdminUser>(`/api/v1/admin/users/${userId}/delegate-admin`, {
       method: "DELETE",
+    });
+  }
+
+  getAdminDiagnostics(): Promise<AdminDiagnostics> {
+    return this.request<AdminDiagnostics>("/api/v1/admin/diagnostics");
+  }
+
+  resetFeedBackoff(feedId: string): Promise<FeedHealthItem> {
+    return this.request<FeedHealthItem>(`/api/v1/admin/feeds/${feedId}/reset-backoff`, {
+      method: "POST",
     });
   }
 

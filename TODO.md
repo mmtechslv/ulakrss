@@ -95,5 +95,5 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 - [x] Helm chart hardening (`wait-for-db` init containers, `ServiceAccount`, optional `HPA` & `PodDisruptionBudget`, `NOTES.txt`)
 - [x] IP-restricted local `main_admin` password login (`/api/v1/admin/auth/login`, `/admin/login`) & max-1 OIDC admin delegation
 - [x] Interactive Chat UI feed/timeframe/model scoping, per-message citations, and AbortController cancel/clear controls
-- [ ] Admin feed-health & worker diagnostics dashboard view
+- [x] Admin feed-health & worker diagnostics dashboard view
 - [x] Rate limiting for sensitive authentication endpoints (`/api/v1/admin/auth/login`, `/api/v1/auth/mobile/refresh`)
