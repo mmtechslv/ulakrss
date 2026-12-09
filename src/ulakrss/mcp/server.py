@@ -153,7 +153,7 @@ def build_mcp_server(
 ) -> tuple[MCPServer, ASGIApp]:
     """Create the UlakRSS MCPServer and its PAT-authenticated Streamable HTTP ASGI app."""
     get_factory = session_factory_getter or (lambda: get_db_manager().session_factory)
-    get_llm = llm_client_getter or LiteLLMClient
+    get_llm = llm_client_getter or (lambda: LiteLLMClient(settings=settings_getter()))
 
     mcp = MCPServer(
         name="UlakRSS",

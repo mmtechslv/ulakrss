@@ -9,17 +9,23 @@ Verifies full SQLite/PostgreSQL parity per docs/SPEC.md Section 3:
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ulakrss.api.v1.auth import _issue_mobile_token_pair, mobile_logout, mobile_refresh_token
 from ulakrss.config import Settings
 from ulakrss.db.models import (
     Dashboard,
@@ -27,6 +33,7 @@ from ulakrss.db.models import (
     Entry,
     EntryArchive,
     Feed,
+    RefreshToken,
     Subscription,
     User,
     UserAPIToken,
@@ -38,6 +45,7 @@ from ulakrss.repositories.jobs import (
     claim_pending_snapshots,
 )
 from ulakrss.repositories.search import PostgresSearch, get_search_repository
+from ulakrss.schemas.auth import MobileRefreshRequest
 
 POSTGRES_TEST_URL = os.getenv("POSTGRES_TEST_URL", "").strip()
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -295,3 +303,104 @@ async def test_postgres_session_factory_handles_asyncpg_driver(pg_db: DatabaseMa
     async with pg_db.session_factory() as session:
         assert session.get_bind().dialect.name == "postgresql"
         assert session.get_bind().dialect.driver == "asyncpg"
+
+
+async def _call_refresh(
+    pg_db: DatabaseManager,
+    settings: Settings,
+    raw_token: str,
+) -> tuple[str, str | None]:
+    async with pg_db.session_factory() as session:
+        req = SimpleNamespace(
+            client=SimpleNamespace(host="127.0.0.1"),
+            headers={},
+            app=SimpleNamespace(state=SimpleNamespace()),
+        )
+        try:
+            pair = await mobile_refresh_token(
+                MobileRefreshRequest(refresh_token=raw_token),
+                req,  # type: ignore[arg-type]
+                session=session,
+                settings=settings,
+            )
+            return ("ok", pair.refresh_token)
+        except HTTPException as exc:
+            return (f"err:{exc.status_code}", None)
+
+
+async def test_postgres_mobile_refresh_rotation_atomic_and_concurrent_logout(
+    pg_db: DatabaseManager,
+) -> None:
+    """Verify at most one concurrent refresh succeeds and concurrent logout leaves no live token."""
+    settings = Settings(
+        database_url=POSTGRES_TEST_URL,
+        encryption_key=SecretStr(Fernet.generate_key().decode()),
+        auth_rate_limit_max_attempts=100,
+    )
+
+    async with pg_db.session_factory() as seed_session:
+        user = User(oidc_issuer="https://idp.example.com", oidc_sub="pg-refresh-user")
+        seed_session.add(user)
+        await seed_session.flush()
+        pair_1, row_1 = await _issue_mobile_token_pair(
+            seed_session, user=user, settings=settings
+        )
+        family_1 = row_1.family_id
+        pair_2, row_2 = await _issue_mobile_token_pair(
+            seed_session, user=user, settings=settings
+        )
+        family_2 = row_2.family_id
+        await seed_session.commit()
+
+    # 1. Two concurrent refreshes on the exact same refresh token -> at most 1 succeeds.
+    r1, r2 = await asyncio.gather(
+        _call_refresh(pg_db, settings, pair_1.refresh_token),
+        _call_refresh(pg_db, settings, pair_1.refresh_token),
+    )
+    outcomes = sorted([r1[0], r2[0]])
+    assert outcomes == ["err:401", "ok"]
+
+    # Wait: the second concurrent refresh saw existing.revoked_at is not None after acquiring
+    # the family lock and revoked the entire family cleanly, leaving 0 active tokens!
+    async with pg_db.session_factory() as check_session:
+        active_1 = list(
+            (
+                await check_session.execute(
+                    select(RefreshToken).where(
+                        RefreshToken.family_id == family_1,
+                        RefreshToken.revoked_at.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert active_1 == []
+
+    # 2. Concurrent refresh + logout on the same token family -> 0 active tokens remain either way!
+    async def _call_logout(raw_token: str) -> str:
+        async with pg_db.session_factory() as session:
+            await mobile_logout(MobileRefreshRequest(refresh_token=raw_token), session=session)
+            return "logged_out"
+
+    res_refresh, res_logout = await asyncio.gather(
+        _call_refresh(pg_db, settings, pair_2.refresh_token),
+        _call_logout(pair_2.refresh_token),
+    )
+    assert res_logout == "logged_out"
+    assert res_refresh[0] in {"ok", "err:401"}
+
+    async with pg_db.session_factory() as check_session:
+        active_2 = list(
+            (
+                await check_session.execute(
+                    select(RefreshToken).where(
+                        RefreshToken.family_id == family_2,
+                        RefreshToken.revoked_at.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert active_2 == []

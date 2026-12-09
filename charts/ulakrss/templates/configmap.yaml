@@ -19,6 +19,7 @@ data:
   ADMIN_USERNAME: {{ .Values.config.adminUsername | quote }}
   ADMIN_LOGIN_ALLOWED_IPS: {{ .Values.config.adminLoginAllowedIps | quote }}
   TRUSTED_PROXY_IPS: {{ .Values.config.trustedProxyIps | quote }}
+  LLM_ALLOWED_PRIVATE_ENDPOINTS: {{ .Values.config.llmAllowedPrivateEndpoints | quote }}
   AUTH_RATE_LIMIT_MAX_ATTEMPTS: {{ .Values.config.authRateLimitMaxAttempts | quote }}
   AUTH_RATE_LIMIT_WINDOW_SECONDS: {{ .Values.config.authRateLimitWindowSeconds | quote }}
   ARCHIVE_STORAGE_BACKEND: {{ .Values.archiveStorage.mode | quote }}
