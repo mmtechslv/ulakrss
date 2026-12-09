@@ -18,6 +18,13 @@ class HealthResponse(BaseModel):
     database_dialect: str
 
 
+class LivenessResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    version: str
+
+
 class CursorPage[T](BaseModel):
     """Cursor-paginated response envelope suitable for infinite scrolling on mobile/web."""
 

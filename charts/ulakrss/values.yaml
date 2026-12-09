@@ -7,9 +7,23 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
 api:
   replicaCount: 2
   port: 8000
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 80
+  pdb:
+    enabled: false
+    minAvailable: 1
   resources:
     requests:
       cpu: 100m
@@ -49,12 +63,14 @@ ingress:
 
 config:
   appBaseUrl: "https://ulakrss.local"
+  corsAllowedOrigins: ""
   sessionCookieSecure: true
   oidcIssuerUrl: ""
   oidcClientId: ""
   oidcScopes: "openid email profile"
   mobileOidcRedirectUris: "ulakrss://auth/callback"
   workerPollIntervalSeconds: 30
+  workerStaleJobSeconds: 900
   feedDefaultRefreshMinutes: 15
   archiveGlobalAutoEnabled: false
   adminUsername: ""

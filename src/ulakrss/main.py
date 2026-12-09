@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ulakrss import __version__
 from ulakrss.api.router import api_v1_router
 from ulakrss.config import Settings, get_settings
+from ulakrss.core.middleware import SecurityHeadersMiddleware
 from ulakrss.db.session import get_db_manager
 from ulakrss.mcp.server import build_mcp_server
 from ulakrss.services.ai.llm import LLMClient
@@ -51,6 +53,21 @@ def create_app(
         redoc_url="/redoc",
         lifespan=_lifespan,
     )
+    # Starlette executes middleware in LIFO order: add SecurityHeadersMiddleware last
+    # so it wraps all responses (including CORS preflights and error responses).
+    if cfg.allowed_cors_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=cfg.allowed_cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+    application.add_middleware(
+        SecurityHeadersMiddleware,
+        enable_hsts=cfg.session_cookie_secure,
+    )
+
     application.include_router(api_v1_router)
     application.mount("/mcp", mcp_asgi_app)
     application.state.mcp_server = mcp_server

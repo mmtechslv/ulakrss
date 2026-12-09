@@ -84,3 +84,16 @@ Tracks implementation progress against [docs/SPEC.md](docs/SPEC.md).
 - [x] Short-lived JWT Access Token + Rotating Refresh Token endpoints with replay-attack family revocation (`0002_refresh_tokens`)
 - [x] OpenAPI 3.1 schema export/validation test for Dart/Flutter client generation
 - [x] GitHub Actions CI pipeline (`ruff`, `pytest` on SQLite, PostgreSQL 16 migration check, frontend `bun` build/test, Helm lint, Docker build)
+
+---
+
+## Phase 5 — Production Hardening, Observability & UX Polish
+
+- [x] HTTP security headers middleware (SSE-safe pure ASGI) & configurable CORS (`CORS_ALLOWED_ORIGINS`)
+- [x] Separate liveness (`/api/v1/health/live`) and DB readiness (`/api/v1/health`) probes
+- [x] Worker stale-job recovery (`reclaim_stale_jobs`) for dashboard snapshots and PDF archives left stuck in `generating`
+- [x] Helm chart hardening (`wait-for-db` init containers, `ServiceAccount`, optional `HPA` & `PodDisruptionBudget`, `NOTES.txt`)
+- [x] IP-restricted local `main_admin` password login (`/api/v1/admin/auth/login`, `/admin/login`) & max-1 OIDC admin delegation
+- [x] Interactive Chat UI feed/timeframe/model scoping, per-message citations, and AbortController cancel/clear controls
+- [ ] Admin feed-health & worker diagnostics dashboard view
+- [ ] Rate limiting for sensitive authentication endpoints (`/api/v1/admin/auth/login`, `/api/v1/auth/mobile/refresh`)
