@@ -11,16 +11,18 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
   publish:
-    name: Package & Push Helm Chart to GHCR (OCI)
+    name: Package & Push Helm Chart (OCI + GitHub Pages)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Helm
         uses: azure/setup-helm@v4
@@ -45,3 +47,30 @@ jobs:
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           helm push .helm-dist/ulakrss-*.tgz "oci://ghcr.io/${OWNER}/charts"
+
+      - name: Configure Git for chart-releaser
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+
+      - name: Release chart & update gh-pages index.yaml
+        uses: helm/chart-releaser-action@v1.7.0
+        env:
+          CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        with:
+          charts_dir: charts
+          pages_branch: gh-pages
+          skip_existing: true
+
+      - name: Sync artifacthub-repo.yml to gh-pages
+        run: |
+          git fetch origin gh-pages
+          WORKTREE_DIR=$(mktemp -d)
+          git worktree add "$WORKTREE_DIR" origin/gh-pages
+          cp charts/artifacthub-repo.yml "$WORKTREE_DIR/artifacthub-repo.yml"
+          cd "$WORKTREE_DIR"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add artifacthub-repo.yml
+            git commit -m "chore(helm): sync artifacthub-repo.yml"
+            git push origin HEAD:gh-pages
+          fi

@@ -21,16 +21,33 @@ This chart deploys cleanly separated, least-privilege components from a single c
 
 ---
 
-## Quickstart (OCI Registry — No Git Clone Required)
+## Quickstart (No Git Clone Required)
 
-Prebuilt charts are published to GitHub Container Registry at **`oci://ghcr.io/mmtechslv/charts/ulakrss`**, paired with multi-arch (`linux/amd64`, `linux/arm64`) images at **`ghcr.io/mmtechslv/ulakrss`**.
+Prebuilt charts are published both as a **classic Helm repository** (indexed on **Artifact Hub**) and as an **OCI artifact**, paired with multi-arch (`linux/amd64`, `linux/arm64`) images at **`ghcr.io/mmtechslv/ulakrss`**.
 
 Generate a Fernet `ENCRYPTION_KEY` first:
 ```bash
 ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
 ```
 
-### Option A: Quick Install with Bundled PostgreSQL
+### Option 1: Classic Helm Repository (Artifact Hub Compatible)
+
+```bash
+helm repo add ulakrss https://mmtechslv.github.io/ulakrss
+helm repo update
+
+helm upgrade --install ulakrss ulakrss/ulakrss \
+  --devel \
+  --namespace ulakrss --create-namespace \
+  --set postgresql.enabled=true \
+  --set postgresql.auth.password="change-me-strong-password" \
+  --set config.appBaseUrl="https://rss.example.com" \
+  --set secrets.encryptionKey="$ENCRYPTION_KEY"
+```
+
+> **Prerelease Note:** Pass `--devel` while UlakRSS is in `-alpha` / `-beta` SemVer prereleases.
+
+### Option 2: OCI Registry (`ghcr.io`)
 
 ```bash
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
@@ -211,3 +228,12 @@ helm upgrade ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
 # Uninstall release (PVCs are retained by Kubernetes unless deleted explicitly)
 helm uninstall ulakrss --namespace ulakrss
 ```
+
+---
+
+## Artifact Hub
+
+This repository is compatible with **[Artifact Hub](https://artifacthub.io)**:
+- **Classic Helm repository URL:** `https://mmtechslv.github.io/ulakrss` (backed by GitHub Pages `gh-pages` branch with `index.yaml` and `artifacthub-repo.yml`)
+- **OCI repository URL:** `oci://ghcr.io/mmtechslv/charts/ulakrss`
+- **Verified Publisher badge:** Once added on Artifact Hub, copy the generated `repositoryID` into `charts/artifacthub-repo.yml` and commit/sync it to `gh-pages`.

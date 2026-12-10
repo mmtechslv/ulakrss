@@ -104,13 +104,24 @@ The MCP server runs as an isolated, **zero-secret** container (`ulakrss.mcp.app:
 
 ## Kubernetes Deployment (Helm)
 
-Prebuilt OCI Helm charts are published to GitHub Container Registry at **`oci://ghcr.io/mmtechslv/charts/ulakrss`** with least-privilege component isolation:
+Prebuilt Helm charts are published both as a **classic Helm repository** (`https://mmtechslv.github.io/ulakrss`) and as an **OCI artifact** (`oci://ghcr.io/mmtechslv/charts/ulakrss`) with least-privilege component isolation:
 - Separate **`web`** Deployment (zero-secret static UI on `ingress` — `/api/v1/*` is **not** exposed on the main Ingress)
 - Separate **`api`** Deployment (internal by default; expose via dedicated opt-in **`apiIngress`** with its own `ingressClassName`, host, and TLS)
 - Separate **`worker`** Deployment (horizontally scalable on PostgreSQL)
 - Optional standalone zero-secret **`mcp`** Deployment (`mcp.enabled=true`) with its own opt-in **`mcp.ingress`** (talks exclusively to `api` internally)
 
 ```bash
+# Classic Helm repo (Artifact Hub compatible; --devel required for alpha/beta)
+helm repo add ulakrss https://mmtechslv.github.io/ulakrss
+helm repo update
+helm upgrade --install ulakrss ulakrss/ulakrss --devel \
+  --namespace ulakrss --create-namespace \
+  --set postgresql.enabled=true \
+  --set postgresql.auth.password="<db-password>" \
+  --set config.appBaseUrl="https://rss.example.com" \
+  --set secrets.encryptionKey="<fernet-key>"
+
+# Or install directly via OCI
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
   --version 0.3.0-alpha \
   --namespace ulakrss --create-namespace \
