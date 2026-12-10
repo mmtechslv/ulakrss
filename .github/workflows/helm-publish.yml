@@ -1,0 +1,47 @@
+name: Publish Helm Chart
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: helm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Package & Push Helm Chart to GHCR (OCI)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Build chart dependencies & lint
+        run: |
+          helm dependency update charts/ulakrss
+          helm lint charts/ulakrss
+
+      - name: Package chart
+        run: |
+          mkdir -p .helm-dist
+          helm package charts/ulakrss --destination .helm-dist
+
+      - name: Log in to GitHub Container Registry (OCI)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push chart to GHCR OCI registry
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          helm push .helm-dist/ulakrss-*.tgz "oci://ghcr.io/${OWNER}/charts"
