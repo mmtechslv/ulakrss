@@ -247,6 +247,27 @@ export interface APIToken {
   token?: string;
 }
 
+export type QueueItemKind = "dashboard_digest" | "pdf_archive";
+export type QueueItemStatus = "pending" | "generating" | "completed" | "failed" | "cancelled";
+
+export interface QueueItem {
+  id: string;
+  kind: QueueItemKind;
+  title: string;
+  subtitle: string | null;
+  status: QueueItemStatus;
+  target_id: string;
+  model_used: string | null;
+  error: string | null;
+  created_at: string;
+  cancellable: boolean;
+}
+
+export interface QueueListResponse {
+  active_count: number;
+  items: QueueItem[];
+}
+
 declare global {
   interface Window {
     __ULAKRSS_CONFIG__?: {
@@ -656,6 +677,23 @@ export class UlakClient {
 
   deleteSnapshot(snapshotId: string): Promise<void> {
     return this.request<void>(`/api/v1/snapshots/${snapshotId}`, { method: "DELETE" });
+  }
+
+  cancelSnapshot(snapshotId: string): Promise<DashboardSnapshot> {
+    return this.request<DashboardSnapshot>(`/api/v1/snapshots/${snapshotId}/cancel`, {
+      method: "POST",
+    });
+  }
+
+  listQueue(statusFilter: "active" | "all" = "all", limit = 50): Promise<QueueListResponse> {
+    const query = new URLSearchParams({ status_filter: statusFilter, limit: String(limit) });
+    return this.request<QueueListResponse>(`/api/v1/queue?${query.toString()}`);
+  }
+
+  cancelQueueItem(kind: QueueItemKind, itemId: string): Promise<QueueItem> {
+    return this.request<QueueItem>(`/api/v1/queue/${kind}/${itemId}/cancel`, {
+      method: "POST",
+    });
   }
 
   listAIConfigs(): Promise<AIConfig[]> {

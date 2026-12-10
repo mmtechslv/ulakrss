@@ -1,4 +1,5 @@
 import {
+  Ban,
   CalendarClock,
   ExternalLink,
   Loader2,
@@ -8,7 +9,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { apiClient, type Dashboard, type DashboardSnapshot, type Subscription } from "@/api";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,17 @@ export function DashboardsView({
   const [snapshots, setSnapshots] = useState<DashboardSnapshot[]>([]);
   const [activeSnapId, setActiveSnapId] = useState<string | null>(null);
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
+  const [activeRefreshSnapId, setActiveRefreshSnapId] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const refreshLockRef = useRef(false);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldownSeconds]);
 
   // Shared Create / Edit dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -181,23 +193,60 @@ export function DashboardsView({
   }
 
   async function handleRefresh() {
-    if (!activeId) return;
+    if (!activeId || refreshLockRef.current || refreshStatus !== null || cooldownSeconds > 0) {
+      return;
+    }
+    refreshLockRef.current = true;
+    setCooldownSeconds(3);
     setRefreshStatus("Queued snapshot...");
     try {
       const res = await apiClient.refreshDashboard(activeId);
+      setActiveRefreshSnapId(res.snapshot_id);
+      let wasCancelled = false;
       await apiClient.streamSSE(res.stream_url, { method: "GET" }, (event, data) => {
         if (event === "status" && typeof data === "object" && data && "status" in data) {
-          setRefreshStatus(`Status: ${(data as { status: string }).status}`);
+          const st = (data as { status: string }).status;
+          if (st === "cancelled") {
+            wasCancelled = true;
+            setRefreshStatus(null);
+            setActiveRefreshSnapId(null);
+          } else {
+            setRefreshStatus(`Status: ${st}`);
+          }
         } else if (event === "snapshot") {
           setRefreshStatus(null);
+          setActiveRefreshSnapId(null);
           setActiveSnapId(res.snapshot_id);
         }
       });
+      if (wasCancelled) {
+        onNotice("Digest generation cancelled.");
+      }
       const page = await apiClient.listSnapshots(activeId);
       setSnapshots(page.items);
       setActiveSnapId(res.snapshot_id);
     } catch (err) {
       setRefreshStatus(null);
+      setActiveRefreshSnapId(null);
+      onNotice((err as Error).message);
+    } finally {
+      refreshLockRef.current = false;
+    }
+  }
+
+  async function handleCancelRefresh() {
+    if (!activeRefreshSnapId) return;
+    try {
+      await apiClient.cancelSnapshot(activeRefreshSnapId);
+      setRefreshStatus(null);
+      setActiveRefreshSnapId(null);
+      onNotice("Digest generation cancelled.");
+      if (activeId) {
+        const page = await apiClient.listSnapshots(activeId);
+        setSnapshots(page.items);
+        setActiveSnapId(activeRefreshSnapId);
+      }
+    } catch (err) {
       onNotice((err as Error).message);
     }
   }
@@ -457,14 +506,36 @@ export function DashboardsView({
                   <Pencil className="size-3.5" />
                   Edit
                 </Button>
-                <Button onClick={handleRefresh} disabled={refreshStatus !== null} size="sm">
+                <Button
+                  onClick={handleRefresh}
+                  disabled={refreshStatus !== null || cooldownSeconds > 0}
+                  size="sm"
+                  className={cn(
+                    "transition-all",
+                    cooldownSeconds > 0 && refreshStatus === null && "opacity-75",
+                  )}
+                >
                   {refreshStatus ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (
-                    <RefreshCw className="size-4" />
+                    <RefreshCw
+                      className={cn("size-4", cooldownSeconds > 0 && "animate-spin")}
+                    />
                   )}
-                  {refreshStatus ?? "Refresh Digest"}
+                  {refreshStatus ??
+                    (cooldownSeconds > 0 ? `Cooldown ${cooldownSeconds}s` : "Refresh Digest")}
                 </Button>
+                {refreshStatus !== null && activeRefreshSnapId && (
+                  <Button
+                    onClick={handleCancelRefresh}
+                    size="sm"
+                    variant="outline"
+                    className="border-destructive/40 text-destructive hover:bg-destructive/10"
+                  >
+                    <Ban className="size-3.5" />
+                    Cancel
+                  </Button>
+                )}
               </div>
             </CardHeader>
             <Separator />

@@ -31,6 +31,7 @@ from ulakrss.services.ai.chat import retrieve_chat_context_entries
 from ulakrss.services.ai.dashboards import (
     AIConfigMissingError,
     _sanitize_digest_citations,
+    cancel_dashboard_snapshot,
     enqueue_dashboard_snapshot,
     resolve_user_ai_config,
 )
@@ -39,7 +40,7 @@ from ulakrss.services.ai.prompts import DASHBOARD_SYSTEM_PROMPT, build_dashboard
 
 router = APIRouter(tags=["dashboards"])
 
-TERMINAL_SNAPSHOT_STATUSES = frozenset({"completed", "failed"})
+TERMINAL_SNAPSHOT_STATUSES = frozenset({"completed", "failed", "cancelled"})
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
     "Connection": "keep-alive",
@@ -375,6 +376,28 @@ async def delete_snapshot(
 
     await session.delete(snapshot)
     await session.commit()
+
+
+@router.post("/snapshots/{snapshot_id}/cancel", response_model=DashboardSnapshotRead)
+async def cancel_snapshot(
+    snapshot_id: UUID,
+    auth: AuthContext = Depends(require_scope("ai:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> DashboardSnapshotRead:
+    """Cancel a pending or mid-run dashboard snapshot owned by the authenticated user."""
+    snapshot, outcome = await cancel_dashboard_snapshot(
+        session,
+        snapshot_id=snapshot_id,
+        user_id=auth.user.id,
+    )
+    if snapshot is None or outcome == "not_found":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Snapshot not found.")
+    if outcome == "already_terminal":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Snapshot already {snapshot.status}.",
+        )
+    return DashboardSnapshotRead.model_validate(snapshot)
 
 
 @router.get("/snapshots/{snapshot_id}/stream")

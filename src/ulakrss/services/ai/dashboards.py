@@ -312,6 +312,15 @@ async def generate_snapshot(
                 await prune_archived_snapshots(session, dashboard)
             return snapshot
 
+        current_status = (
+            await session.execute(
+                select(DashboardSnapshot.status).where(DashboardSnapshot.id == snapshot_id)
+            )
+        ).scalar_one_or_none()
+        if current_status == "cancelled":
+            await session.refresh(snapshot)
+            return snapshot
+
         resolved_ai = await resolve_user_ai_config(
             session,
             user_id=dashboard.user_id,
@@ -375,7 +384,21 @@ async def enqueue_dashboard_snapshot(
     scheduled_for: datetime | None = None,
     commit: bool = True,
 ) -> DashboardSnapshot:
-    """Create a pending DashboardSnapshot row for worker processing."""
+    """Create a pending DashboardSnapshot row for worker processing (deduped for on-demand)."""
+    if trigger_type == "on_demand":
+        active_stmt = (
+            select(DashboardSnapshot)
+            .where(
+                DashboardSnapshot.dashboard_id == dashboard.id,
+                DashboardSnapshot.status.in_(("pending", "generating")),
+            )
+            .order_by(DashboardSnapshot.created_at.desc())
+            .limit(1)
+        )
+        existing_active = (await session.execute(active_stmt)).scalar_one_or_none()
+        if existing_active is not None:
+            return existing_active
+
     period_end = now or utcnow()
     period_start = period_end - timedelta(days=dashboard.timeframe_days)
     snapshot = DashboardSnapshot(
@@ -394,6 +417,39 @@ async def enqueue_dashboard_snapshot(
     else:
         await session.flush()
     return snapshot
+
+
+async def cancel_dashboard_snapshot(
+    session: AsyncSession,
+    *,
+    snapshot_id: UUID,
+    user_id: UUID,
+) -> tuple[DashboardSnapshot | None, str]:
+    """Cancel a pending or mid-run dashboard snapshot owned by user_id."""
+    stmt = (
+        select(DashboardSnapshot)
+        .join(Dashboard, Dashboard.id == DashboardSnapshot.dashboard_id)
+        .where(
+            DashboardSnapshot.id == snapshot_id,
+            Dashboard.user_id == user_id,
+        )
+    )
+    snapshot = (await session.execute(stmt)).scalar_one_or_none()
+    if snapshot is None:
+        return None, "not_found"
+    if snapshot.status in ("completed", "failed"):
+        return snapshot, "already_terminal"
+    if snapshot.status == "cancelled":
+        return snapshot, "already_cancelled"
+
+    snapshot.status = "cancelled"
+    snapshot.claim_token = None
+    snapshot.claimed_at = None
+    snapshot.lease_expires_at = None
+    snapshot.content_json = {"cancelled": True, "detail": "Cancelled by user."}
+    await session.commit()
+    await session.refresh(snapshot)
+    return snapshot, "cancelled"
 
 
 async def enqueue_due_scheduled_dashboards(
