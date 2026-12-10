@@ -13,7 +13,7 @@ from ulakrss.auth.dependencies import AuthContext, require_scope
 from ulakrss.config import Settings, get_settings
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.ai import ChatStreamRequest
-from ulakrss.services.ai.chat import build_chat_messages, retrieve_chat_context_entries
+from ulakrss.services.ai.chat import build_chat_messages, retrieve_chat_context
 from ulakrss.services.ai.dashboards import AIConfigMissingError, resolve_user_ai_config
 from ulakrss.services.ai.llm import LiteLLMClient, LLMClient, LLMServiceError
 
@@ -57,17 +57,22 @@ async def stream_chat(
             detail=str(exc),
         ) from exc
 
-    context_entries = await retrieve_chat_context_entries(
+    retrieval = await retrieve_chat_context(
         session,
         user_id=auth.user.id,
         query=body.message,
         feed_ids=body.feed_ids,
+        tags=body.tags,
         timeframe_days=body.timeframe_days,
     )
+    context_entries = retrieval.entries
     messages = build_chat_messages(
         user_message=body.message,
         history=body.history,
         context_entries=context_entries,
+        effective_tags_by_id=retrieval.effective_tags_by_id,
+        effective_timeframe_days=retrieval.effective_timeframe_days,
+        retrieval_mode=retrieval.retrieval_mode,
     )
     sources_payload = [
         {
@@ -75,13 +80,21 @@ async def stream_chat(
             "feed_id": str(entry.feed_id),
             "title": entry.title,
             "url": entry.url,
+            "tags": retrieval.effective_tags_by_id.get(entry.id, []),
             "published_at": entry.published_at.isoformat(),
         }
         for entry in context_entries
     ]
 
     async def _event_generator() -> AsyncIterator[str]:
-        yield _format_sse("sources", {"sources": sources_payload})
+        yield _format_sse(
+            "sources",
+            {
+                "sources": sources_payload,
+                "effective_timeframe_days": retrieval.effective_timeframe_days,
+                "retrieval_mode": retrieval.retrieval_mode,
+            },
+        )
         try:
             async for delta in llm_client.stream_chat(resolved_ai, messages=messages):
                 yield _format_sse("delta", {"content": delta})

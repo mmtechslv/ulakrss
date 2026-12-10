@@ -10,7 +10,13 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { type AIConfig, apiClient, type Subscription, type User } from "@/api";
+import {
+  type AIConfig,
+  apiClient,
+  type Subscription,
+  type TagCount,
+  type User,
+} from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,6 +70,8 @@ export function ChatView({
   const [streaming, setStreaming] = useState(false);
   const [timeframeDays, setTimeframeDays] = useState<number>(14);
   const [selectedFeedIds, setSelectedFeedIds] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [availableTags, setAvailableTags] = useState<TagCount[]>([]);
   const [selectedAiConfigId, setSelectedAiConfigId] = useState<string>("");
   const [showFilters, setShowFilters] = useState(false);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>(initialSubs ?? []);
@@ -76,17 +84,18 @@ export function ChatView({
   }, [initialSubs, initialConfigs]);
 
   useEffect(() => {
-    if (initialSubs && initialConfigs) return;
     let active = true;
     void (async () => {
       try {
-        const [subs, configs] = await Promise.all([
+        const [subs, configs, tags] = await Promise.all([
           initialSubs ? Promise.resolve(initialSubs) : apiClient.listSubscriptions(),
           initialConfigs ? Promise.resolve(initialConfigs) : apiClient.listAIConfigs(),
+          apiClient.listEntryTags(24),
         ]);
         if (!active) return;
         setSubscriptions(subs);
         setAiConfigs(configs);
+        setAvailableTags(tags);
       } catch {
         // Scope controls remain optional if metadata fails to load.
       }
@@ -108,6 +117,12 @@ export function ChatView({
     );
   }
 
+  function toggleTag(tag: string) {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+    );
+  }
+
   function handleStop() {
     abortRef.current?.abort();
   }
@@ -126,6 +141,7 @@ export function ChatView({
       message: prompt,
       history: messages.map((m) => ({ role: m.role, content: m.content })),
       selectedFeedIds,
+      selectedTags,
       timeframeDays,
       aiConfigId: isManaged ? null : selectedAiConfigId || null,
     });
@@ -221,15 +237,19 @@ export function ChatView({
         <div className="flex items-center gap-2">
           <Button
             type="button"
-            variant={showFilters || selectedFeedIds.length > 0 ? "secondary" : "outline"}
+            variant={
+              showFilters || selectedFeedIds.length > 0 || selectedTags.length > 0
+                ? "secondary"
+                : "outline"
+            }
             size="sm"
             onClick={() => setShowFilters((v) => !v)}
           >
             <Filter className="size-3.5" />
             Scope
-            {selectedFeedIds.length > 0 && (
+            {selectedFeedIds.length + selectedTags.length > 0 && (
               <Badge variant="default" className="ml-1 px-1.5 text-[10px]">
-                {selectedFeedIds.length}
+                {selectedFeedIds.length + selectedTags.length}
               </Badge>
             )}
           </Button>
@@ -302,6 +322,46 @@ export function ChatView({
                 )
               )}
             </div>
+
+            {availableTags.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-muted-foreground">
+                    Filter Tags (
+                    {selectedTags.length === 0 ? "All topics" : `${selectedTags.length} selected`}):
+                  </span>
+                  {selectedTags.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTags([])}
+                      className="text-xs text-primary hover:underline cursor-pointer"
+                    >
+                      Clear tags
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableTags.map((item) => {
+                    const active = selectedTags.includes(item.tag);
+                    return (
+                      <button
+                        key={item.tag}
+                        type="button"
+                        onClick={() => toggleTag(item.tag)}
+                        className={cn(
+                          "rounded-md border px-2 py-0.5 text-xs transition-colors cursor-pointer",
+                          active
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "bg-background text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        #{item.tag} ({item.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {subscriptions.length > 0 && (
               <div className="space-y-1.5">

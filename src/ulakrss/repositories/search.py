@@ -12,12 +12,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _FTS5_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
-def _format_fts5_query(raw_query: str) -> str:
+def _format_fts5_query(raw_query: str, *, match_any: bool = False) -> str:
     """Convert raw user search text into a safe FTS5 MATCH expression."""
-    tokens = _FTS5_TOKEN_RE.findall(raw_query)
+    tokens = list(dict.fromkeys(_FTS5_TOKEN_RE.findall(raw_query)))
     if not tokens:
         return ""
-    return " AND ".join(f'"{token}"*' for token in tokens)
+    joiner = " OR " if match_any else " AND "
+    return joiner.join(f'"{token}"*' for token in tokens)
+
+
+def _format_pg_or_tsquery(raw_query: str) -> str:
+    """Convert raw search text into a safe PostgreSQL prefix OR tsquery expression."""
+    tokens = list(dict.fromkeys(_FTS5_TOKEN_RE.findall(raw_query)))
+    if not tokens:
+        return ""
+    return " | ".join(f"{token}:*" for token in tokens)
 
 
 class SearchRepository(ABC):
@@ -32,6 +41,7 @@ class SearchRepository(ABC):
         query: str,
         feed_id: UUID | None = None,
         limit: int = 50,
+        match_any: bool = False,
     ) -> list[UUID]:
         """Return matching entry UUIDs ordered by relevance and recency."""
 
@@ -47,8 +57,9 @@ class SQLiteSearch(SearchRepository):
         query: str,
         feed_id: UUID | None = None,
         limit: int = 50,
+        match_any: bool = False,
     ) -> list[UUID]:
-        fts_query = _format_fts5_query(query)
+        fts_query = _format_fts5_query(query, match_any=match_any)
         if not fts_query:
             return []
 
@@ -91,13 +102,24 @@ class PostgresSearch(SearchRepository):
         query: str,
         feed_id: UUID | None = None,
         limit: int = 50,
+        match_any: bool = False,
     ) -> list[UUID]:
         cleaned = query.strip()
         if not cleaned:
             return []
 
+        if match_any:
+            or_query = _format_pg_or_tsquery(cleaned)
+            if not or_query:
+                return []
+            tsquery_expr = "to_tsquery('simple', :query)"
+            query_param = or_query
+        else:
+            tsquery_expr = "plainto_tsquery('simple', :query)"
+            query_param = cleaned
+
         params: dict[str, object] = {
-            "query": cleaned,
+            "query": query_param,
             "user_id": user_id,
             "limit": limit,
         }
@@ -118,7 +140,7 @@ class PostgresSearch(SearchRepository):
                     coalesce(e.title, '') || ' ' ||
                     coalesce(e.content_text, '') || ' ' ||
                     coalesce(e.author, '')
-                  ) @@ plainto_tsquery('simple', :query)
+                  ) @@ {tsquery_expr}
             ORDER BY ts_rank_cd(
                 to_tsvector(
                     'simple',
@@ -126,7 +148,7 @@ class PostgresSearch(SearchRepository):
                     coalesce(e.content_text, '') || ' ' ||
                     coalesce(e.author, '')
                 ),
-                plainto_tsquery('simple', :query)
+                {tsquery_expr}
             ) DESC, e.published_at DESC
             LIMIT :limit
             """
