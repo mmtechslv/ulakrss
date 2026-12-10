@@ -98,19 +98,19 @@ LLM_ALLOWED_PRIVATE_ENDPOINTS=http://ollama:11434,http://100.64.1.10:4000
 
 ## Kubernetes Deployment (Helm)
 
-A production-ready Helm chart is included at [`charts/ulakrss`](charts/ulakrss) with separate horizontally scalable `api` and `worker` Deployments, `startupProbe`/`livenessProbe`/`readinessProbe`, `HPA`, `PodDisruptionBudget`, `NetworkPolicy`, and `filesystem` or stateless `s3` archive storage.
+Prebuilt OCI Helm charts are published to GitHub Container Registry at **`oci://ghcr.io/mmtechslv/charts/ulakrss`** (with separate horizontally scalable `api` and `worker` Deployments, `startupProbe`/`livenessProbe`/`readinessProbe`, `HPA`, `PodDisruptionBudget`, `NetworkPolicy`, and `filesystem` or stateless `s3` archive storage).
 
 ```bash
-helm dependency update charts/ulakrss
-
-helm upgrade --install ulakrss charts/ulakrss \
+helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
+  --version 0.2.0-alpha \
   --namespace ulakrss --create-namespace \
-  --set api.replicaCount=2 \
-  --set worker.replicaCount=2 \
-  --set config.appBaseUrl=https://rss.example.com \
-  --set secrets.databaseUrl="postgresql+asyncpg://user:pass@postgres:5432/ulakrss" \
+  --set postgresql.enabled=true \
+  --set postgresql.auth.password="<db-password>" \
+  --set config.appBaseUrl="https://rss.example.com" \
   --set secrets.encryptionKey="<fernet-key>"
 ```
+
+See **[`charts/ulakrss/README.md`](charts/ulakrss/README.md)** for full production examples (external PostgreSQL, `existingSecret`, stateless S3 archives, Ingress with SSE annotations, and single-node k3s setup).
 
 > **Scaling Note:** Scale `worker.replicaCount > 1` only when backed by **PostgreSQL** (`FOR UPDATE SKIP LOCKED`). Keep `worker.replicaCount=1` when using SQLite.
 
