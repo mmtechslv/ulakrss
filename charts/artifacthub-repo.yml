@@ -1,0 +1,7 @@
+# Artifact Hub repository metadata file
+# https://artifacthub.io/docs/topics/repositories/#metadata-file
+# Once you add https://mmtechslv.github.io/ulakrss on https://artifacthub.io,
+# paste your generated repositoryID below to enable the Verified Publisher badge.
+# repositoryID: ""
+owners:
+  - name: mmtechslv

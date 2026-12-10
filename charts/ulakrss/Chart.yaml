@@ -4,12 +4,42 @@ description: Self-hostable, multi-user RSS reader and AI-powered news intelligen
 type: application
 version: 0.3.0-alpha
 appVersion: "0.3.0-alpha"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/mmtechslv/ulakrss
+icon: https://raw.githubusercontent.com/mmtechslv/ulakrss/main/web/public/logo-mark.png
+sources:
+  - https://github.com/mmtechslv/ulakrss
+maintainers:
+  - name: mmtechslv
+    url: https://github.com/mmtechslv
 keywords:
   - rss
   - ai
   - mcp
   - fastapi
   - weasyprint
+annotations:
+  artifacthub.io/category: "ai-machine-learning"
+  artifacthub.io/license: "Apache-2.0"
+  artifacthub.io/prerelease: "true"
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/images: |
+    - name: ulakrss
+      image: ghcr.io/mmtechslv/ulakrss:0.3.0-alpha
+  artifacthub.io/links: |
+    - name: Source
+      url: https://github.com/mmtechslv/ulakrss
+    - name: Documentation
+      url: https://github.com/mmtechslv/ulakrss/blob/main/charts/ulakrss/README.md
+    - name: Issues
+      url: https://github.com/mmtechslv/ulakrss/issues
+  artifacthub.io/changes: |
+    - kind: added
+      description: Split standalone zero-secret MCP server pod and zero-secret Web UI pod
+    - kind: added
+      description: Dedicated opt-in API Ingress and MCP Ingress with zero-trust NetworkPolicies
+    - kind: fixed
+      description: YAKE aggregator boilerplate filtering and Helm config checksum rollout annotations
 dependencies:
   - name: postgresql
     version: "16.x.x"
