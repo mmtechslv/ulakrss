@@ -4,6 +4,17 @@ All notable changes to **UlakRSS** will be documented in this file.
 
 This project adheres to [Semantic Versioning (SemVer 2.0.0)](https://semver.org/) and follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0-alpha] - 2026-12-10
+
+### Added
+- **Standalone Zero-Secret MCP Container/Pod (`ulakrss.mcp.app:app`):** Separated MCP from the main `api` process into an isolated container/Deployment that holds zero DB credentials, zero `ENCRYPTION_KEY`, and zero OIDC/admin secrets, forwarding caller Bearer PATs exclusively to `api` over internal HTTP (`ULAKRSS_API_URL`, `GET /api/v1/auth/mcp-check`, `POST /api/v1/dashboards/adhoc-digest`).
+- **Dedicated Zero-Secret Web UI Pod & Split Ingresses (`ulakrss.web_app:app`):** Added a static Web UI Deployment (`web.enabled=true`) serving only `web/dist` and runtime `/config.js`, keeping `/api/v1/*`, `/docs`, and `/mcp` physically unreachable from the main `ingress`. Added separate opt-in `apiIngress` and `mcp.ingress` Helm resources, `API_PUBLIC_URL`, `SESSION_COOKIE_DOMAIN`, `ENABLE_API_DOCS`, and strict zero-trust `NetworkPolicy` isolation for `mcp` and `web` pods.
+- **CI/CD & OCI Publishing:** Re-enabled automated GitHub Actions CI (SQLite + PostgreSQL 16 + `bun` + Helm + Docker), added multi-arch (`linux/amd64`, `linux/arm64`) GHCR container image publishing (`ghcr.io/mmtechslv/ulakrss`), and added OCI Helm chart publishing (`oci://ghcr.io/mmtechslv/charts/ulakrss`).
+- **Documentation:** Reorganized `README.md` for self-hosters, added `CONTRIBUTING.md`, `ROADMAP.md`, `docs/ARCHITECTURE.md` (with Mermaid diagrams), and `charts/ulakrss/README.md`.
+
+### Fixed
+- **PostgreSQL Migrations:** Switched `alembic/env.py` to transaction-scoped `pg_advisory_xact_lock` inside `context.begin_transaction()` to serialize concurrent Kubernetes initContainers without interfering with externally managed SQLAlchemy transactions.
+
 ## [0.2.0-alpha] - 2026-12-10
 
 ### Added

@@ -154,7 +154,7 @@ def test_export_openapi_script_writes_valid_openapi_31(tmp_path: Path) -> None:
     assert out_file.is_file()
     loaded = json.loads(out_file.read_text(encoding="utf-8"))
     assert loaded["openapi"].startswith("3.1")
-    assert loaded["info"]["version"] == "0.2.0-alpha"
+    assert loaded["info"]["version"] == "0.3.0-alpha"
     assert "/api/v1/ai-configs/{config_id}/test" in loaded["paths"]
     assert "/api/v1/snapshots/{snapshot_id}" in loaded["paths"]
     assert schema["openapi"] == loaded["openapi"]
