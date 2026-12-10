@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ulakrss.config import Settings, get_settings
-from ulakrss.db.models import Entry, EntryArchive
+from ulakrss.db.models import Entry, EntryArchive, Subscription
 from ulakrss.services.archive.pdf import PDFRenderer, PDFRenderError, WeasyPrintRenderer
 from ulakrss.services.archive.storage import (
     StorageBackend,
@@ -38,7 +38,7 @@ async def enqueue_entry_archive(
     )
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing is not None:
-        if existing.status == "failed":
+        if existing.status in ("failed", "cancelled"):
             existing.status = "pending"
             existing.claim_token = None
             existing.claimed_at = None
@@ -187,3 +187,36 @@ async def process_entry_archive(
         await session.refresh(archive)
         logger.exception("Unexpected error archiving entry=%s", entry_id)
         return archive
+
+
+async def cancel_entry_archive(
+    session: AsyncSession,
+    *,
+    archive_id: UUID,
+    user_id: UUID,
+) -> tuple[EntryArchive | None, str]:
+    """Cancel a pending or generating EntryArchive if the user is subscribed to its feed."""
+    stmt = (
+        select(EntryArchive)
+        .join(Entry, Entry.id == EntryArchive.entry_id)
+        .join(
+            Subscription,
+            (Subscription.feed_id == Entry.feed_id) & (Subscription.user_id == user_id),
+        )
+        .where(EntryArchive.id == archive_id)
+    )
+    archive = (await session.execute(stmt)).scalar_one_or_none()
+    if archive is None:
+        return None, "not_found"
+    if archive.status in ("completed", "failed"):
+        return archive, "already_terminal"
+    if archive.status == "cancelled":
+        return archive, "already_cancelled"
+
+    archive.status = "cancelled"
+    archive.claim_token = None
+    archive.claimed_at = None
+    archive.lease_expires_at = None
+    await session.commit()
+    await session.refresh(archive)
+    return archive, "cancelled"

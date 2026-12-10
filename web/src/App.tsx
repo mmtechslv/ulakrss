@@ -1,6 +1,7 @@
 import {
   BookOpen,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   MessageSquare,
   Moon,
@@ -28,6 +29,7 @@ import { ChatView } from "@/components/ChatView";
 import { DashboardsView } from "@/components/DashboardsView";
 import { FeedsView } from "@/components/FeedsView";
 import { LoginView } from "@/components/LoginView";
+import { QueueView } from "@/components/QueueView";
 import { ReaderView } from "@/components/ReaderView";
 import { SettingsView } from "@/components/SettingsView";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-type NavTab = "dashboards" | "reader" | "chat" | "feeds" | "settings" | "admin";
+type NavTab = "dashboards" | "reader" | "chat" | "feeds" | "queue" | "settings" | "admin";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -62,6 +64,7 @@ export function App() {
     unread_by_category: {},
   });
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeQueueCount, setActiveQueueCount] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -78,13 +81,14 @@ export function App() {
   }, []);
 
   const loadWorkspace = useCallback(async () => {
-    const [me, subs, dashes, configs, pats, entryStats] = await Promise.all([
+    const [me, subs, dashes, configs, pats, entryStats, queuePage] = await Promise.all([
       apiClient.getMe(),
       apiClient.listSubscriptions(),
       apiClient.listDashboards(),
       apiClient.listAIConfigs(),
       apiClient.listTokens(),
       apiClient.getEntryStats(),
+      apiClient.listQueue("active", 50).catch(() => ({ active_count: 0, items: [] })),
     ]);
     setUser(me);
     setSubscriptions(subs);
@@ -92,6 +96,7 @@ export function App() {
     setAiConfigs(configs);
     setTokens(pats);
     setStats(entryStats);
+    setActiveQueueCount(queuePage.active_count);
   }, []);
 
   useEffect(() => {
@@ -182,6 +187,7 @@ export function App() {
     { id: "reader", label: "Reader", icon: BookOpen, count: stats.total_unread },
     { id: "chat", label: "Agent Chat", icon: MessageSquare },
     { id: "feeds", label: "Feeds & OPML", icon: Rss, count: subscriptions.length },
+    { id: "queue", label: "Queue", icon: ListChecks, count: activeQueueCount },
     { id: "settings", label: "Settings", icon: Settings },
     ...(isAdmin ? [{ id: "admin" as NavTab, label: "Admin", icon: ShieldCheck }] : []),
   ];
@@ -306,6 +312,9 @@ export function App() {
             onReload={loadWorkspace}
             onNotice={setNotice}
           />
+        )}
+        {activeTab === "queue" && (
+          <QueueView onQueueCountChange={setActiveQueueCount} onNotice={setNotice} />
         )}
         {activeTab === "settings" && (
           <SettingsView
