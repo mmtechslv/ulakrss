@@ -57,6 +57,8 @@ python3 -c "import base64, os; print('ENCRYPTION_KEY=' + base64.urlsafe_b64encod
 docker compose up --build -d
 ```
 
+> **Prebuilt Multi-Arch Images (`linux/amd64`, `linux/arm64`):** Published automatically to GitHub Container Registry at **`ghcr.io/mmtechslv/ulakrss`** (tagged by release version such as `0.2.0-alpha`, plus `edge` on `main`). You can pull directly (`docker pull ghcr.io/mmtechslv/ulakrss:0.2.0-alpha`) or reference it in Kubernetes via [`charts/ulakrss/values.yaml`](charts/ulakrss/values.yaml).
+
 **Production-Like (PostgreSQL 16 Profile):**
 ```bash
 DATABASE_URL=postgresql+asyncpg://ulakrss:ulakrss@postgres:5432/ulakrss \

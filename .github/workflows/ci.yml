@@ -1,13 +1,27 @@
 name: CI
 
-# Automatic triggers temporarily disabled; run manually via workflow_dispatch when needed.
 on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 jobs:
   backend:
     name: Backend (uv, ruff, pytest, SQLite & PostgreSQL)
     runs-on: ubuntu-latest
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
     services:
       postgres:
         image: postgres:16-alpine
@@ -87,5 +101,14 @@ jobs:
       - name: Lint Helm chart
         run: helm lint charts/ulakrss
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Build single multi-stage Docker image
-        run: docker build -t ulakrss:ci .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: ulakrss:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
