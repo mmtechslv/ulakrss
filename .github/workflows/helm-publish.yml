@@ -62,6 +62,20 @@ jobs:
           pages_branch: gh-pages
           skip_existing: true
 
+      - name: Mark chart release metadata (never steal Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CHART_VERSION=$(awk '/^version:/ {print $2}' charts/ulakrss/Chart.yaml)
+          CHART_TAG="ulakrss-${CHART_VERSION}"
+          if gh release view "$CHART_TAG" >/dev/null 2>&1; then
+            if [[ "$CHART_VERSION" == *-* ]]; then
+              gh release edit "$CHART_TAG" --prerelease --latest=false
+            else
+              gh release edit "$CHART_TAG" --latest=false
+            fi
+          fi
+
       - name: Sync artifacthub-repo.yml to gh-pages
         run: |
           git fetch origin gh-pages
