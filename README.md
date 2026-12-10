@@ -14,7 +14,7 @@ Self-hostable, multi-user RSS reader and AI-powered news intelligence hub with O
 - **Technical Specification & Roadmap:** [docs/SPEC.md](docs/SPEC.md)
 - **Engineering & Agent Guidelines:** [AGENTS.md](AGENTS.md)
 - **Progress & Task Tracker:** [TODO.md](TODO.md)
-- **Changelog & Versioning (SemVer):** [CHANGELOG.md](CHANGELOG.md) (Current: `0.1.0-alpha`)
+- **Changelog & Versioning (SemVer):** [CHANGELOG.md](CHANGELOG.md) (Current: `0.2.0-alpha`)
 
 ## Quickstart (Docker Compose)
 

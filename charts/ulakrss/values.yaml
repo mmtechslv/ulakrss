@@ -30,7 +30,7 @@ api:
       memory: 256Mi
     limits:
       cpu: 1000m
-      memory: 512Mi
+      memory: 1Gi
 
 worker:
   # Scale > 1 only when using PostgreSQL (FOR UPDATE SKIP LOCKED). Keep 1 for SQLite.

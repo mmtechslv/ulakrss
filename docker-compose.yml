@@ -9,7 +9,7 @@ x-ulakrss-common: &ulakrss-common
   build:
     context: .
     dockerfile: Dockerfile
-  image: ulakrss:0.1.0-alpha
+  image: ulakrss:0.2.0-alpha
   restart: unless-stopped
   env_file:
     - path: .env

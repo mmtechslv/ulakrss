@@ -6,7 +6,7 @@ UlakRSS {{ .Chart.AppVersion }} has been deployed!
   http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
 {{- end }}
 {{- else }}
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ulakrss.fullname" . }} 8000:{{ .Values.service.port }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ulakrss.fullname" . }}-api 8000:{{ .Values.service.port }}
   Then visit http://127.0.0.1:8000
 {{- end }}
 
