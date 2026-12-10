@@ -53,7 +53,7 @@ helm upgrade --install ulakrss ulakrss/ulakrss \
 
 ```bash
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
-  --version 0.3.0-alpha \
+  --version 0.4.0-alpha \
   --namespace ulakrss --create-namespace \
   --set postgresql.enabled=true \
   --set postgresql.auth.password="change-me-strong-password" \
@@ -141,7 +141,7 @@ archiveStorage:
 Install or upgrade:
 ```bash
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
-  --version 0.3.0-alpha \
+  --version 0.4.0-alpha \
   --namespace ulakrss --create-namespace \
   -f my-values.yaml
 ```
@@ -151,7 +151,7 @@ helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
 Single-node clusters (`local-path` StorageClass) support `ReadWriteOnce` PVCs instead of `ReadWriteMany`:
 ```bash
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
-  --version 0.3.0-alpha \
+  --version 0.4.0-alpha \
   --namespace ulakrss --create-namespace \
   --set postgresql.enabled=true \
   --set postgresql.auth.password="dev-password" \
@@ -219,7 +219,7 @@ helm upgrade --install ulakrss charts/ulakrss --namespace ulakrss --create-names
 
 ```bash
 # Inspect chart metadata or default values
-helm show values oci://ghcr.io/mmtechslv/charts/ulakrss --version 0.3.0-alpha
+helm show values oci://ghcr.io/mmtechslv/charts/ulakrss --version 0.4.0-alpha
 
 # Upgrade to a new release
 helm upgrade ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \

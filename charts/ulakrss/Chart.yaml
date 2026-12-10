@@ -2,8 +2,8 @@ apiVersion: v2
 name: ulakrss
 description: Self-hostable, multi-user RSS reader and AI-powered news intelligence hub
 type: application
-version: 0.3.0-alpha
-appVersion: "0.3.0-alpha"
+version: 0.4.0-alpha
+appVersion: "0.4.0-alpha"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/mmtechslv/ulakrss
 icon: https://raw.githubusercontent.com/mmtechslv/ulakrss/main/web/public/logo-mark.png
@@ -25,7 +25,7 @@ annotations:
   artifacthub.io/containsSecurityUpdates: "false"
   artifacthub.io/images: |
     - name: ulakrss
-      image: ghcr.io/mmtechslv/ulakrss:0.3.0-alpha
+      image: ghcr.io/mmtechslv/ulakrss:0.4.0-alpha
   artifacthub.io/links: |
     - name: Source
       url: https://github.com/mmtechslv/ulakrss
@@ -35,11 +35,13 @@ annotations:
       url: https://github.com/mmtechslv/ulakrss/issues
   artifacthub.io/changes: |
     - kind: added
-      description: Split standalone zero-secret MCP server pod and zero-secret Web UI pod
+      description: Action Queue Web UI view with live badge and mid-run cancellation for AI digests and PDF archives
     - kind: added
-      description: Dedicated opt-in API Ingress and MCP Ingress with zero-trust NetworkPolicies
+      description: 3-second Refresh Digest cooldown debounce and backend active-snapshot deduplication
+    - kind: added
+      description: Classic Helm chart repository on GitHub Pages with Artifact Hub Verified Publisher metadata
     - kind: fixed
-      description: YAKE aggregator boilerplate filtering and Helm config checksum rollout annotations
+      description: YAKE aggregator boilerplate filtering and Helm config/secret checksum pod rollouts
 dependencies:
   - name: postgresql
     version: "16.x.x"

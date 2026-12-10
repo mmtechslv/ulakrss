@@ -4,6 +4,17 @@ All notable changes to **UlakRSS** will be documented in this file.
 
 This project adheres to [Semantic Versioning (SemVer 2.0.0)](https://semver.org/) and follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0-alpha] - 2026-12-10
+
+### Added
+- **Action Queue Web UI & Mid-Run Cancellation:** Added a dedicated **Queue** sidebar tab (`QueueView`) with a live active-job badge, status filters, auto-polling, and one-click mid-run cancellation (`GET /api/v1/queue`, `POST /api/v1/queue/{kind}/{id}/cancel`, `POST /api/v1/snapshots/{id}/cancel`) for AI dashboard digests and PDF archives. Cancelled jobs clear their worker `claim_token` lease so late results are discarded and SSE streams close cleanly.
+- **Refresh Digest 3s Cooldown & Deduplication:** Added a synchronous click lock and 3-second animated cooldown countdown on the **Refresh Digest** button (`DashboardsView`), backed by server-side deduplication of active (`pending`/`generating`) on-demand snapshots.
+- **Classic Helm Repository & Artifact Hub Integration:** Added GitHub Pages Helm chart repository publishing (`https://mmtechslv.github.io/ulakrss`), Artifact Hub Verified Publisher metadata (`charts/artifacthub-repo.yml` + `Chart.yaml` annotations), and automated dual app (`v*`) / Helm chart (`ulakrss-*`) GitHub Releases.
+
+### Fixed
+- **YAKE Auto-Tagging:** Stripped URLs and RSS link-aggregator boilerplate (`Article URL:`, `Comments URL:`, `Points:`, `# Comments:`) before keyword extraction in `extract_tags_yake` (`src/ulakrss/services/tagging.py`).
+- **Helm Config/Secret Rollouts:** Added `checksum/config` and `checksum/secret` pod template annotations to `deployment-api.yaml` and `deployment-worker.yaml` so `helm upgrade` rolls pods automatically when config or secrets change.
+
 ## [0.3.0-alpha] - 2026-12-10
 
 ### Added
