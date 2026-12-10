@@ -51,25 +51,21 @@ _PG_MIGRATION_ADVISORY_LOCK_ID = 7321948102
 
 
 def do_run_migrations(connection: Connection) -> None:
-    is_pg = connection.dialect.name == "postgresql"
-    if is_pg:
-        # Serialize concurrent Alembic initContainers across multi-replica pods.
-        connection.execute(text(f"SELECT pg_advisory_lock({_PG_MIGRATION_ADVISORY_LOCK_ID})"))
-        connection.commit()
-    try:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            render_as_batch=True,
-            compare_type=True,
-        )
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=True,
+        compare_type=True,
+    )
 
-        with context.begin_transaction():
-            context.run_migrations()
-    finally:
-        if is_pg:
-            connection.execute(text(f"SELECT pg_advisory_unlock({_PG_MIGRATION_ADVISORY_LOCK_ID})"))
-            connection.commit()
+    with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            # Transaction-scoped advisory lock serializes concurrent pods and auto-releases
+            # on commit/rollback without touching externally managed transactions.
+            connection.execute(
+                text(f"SELECT pg_advisory_xact_lock({_PG_MIGRATION_ADVISORY_LOCK_ID})")
+            )
+        context.run_migrations()
 
 
 async def run_async_migrations() -> None:
