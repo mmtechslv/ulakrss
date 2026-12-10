@@ -13,6 +13,10 @@
   No Redis, no RabbitMQ, no bloated infrastructure — one container image, SQLite or PostgreSQL, ready for Docker Compose and Kubernetes.
 </p>
 
+<p align="center">
+  <a href="https://artifacthub.io/packages/search?repo=ulakrss"><img alt="Artifact Hub" src="https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/ulakrss" /></a>
+</p>
+
 ---
 
 ## Features at a Glance
