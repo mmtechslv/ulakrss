@@ -142,6 +142,22 @@ def require_scope(scope: str) -> Callable[..., AuthContext]:
     return _checker
 
 
+def require_any_scope(*scopes: str) -> Callable[..., AuthContext]:
+    """Dependency factory allowing PAT requests carrying any one of the given scopes."""
+    allowed = frozenset(scopes)
+
+    async def _checker(auth: AuthContext = Depends(get_auth_context)) -> AuthContext:
+        if auth.auth_method in {"session", "jwt"} or "*" in auth.scopes or (auth.scopes & allowed):
+            return auth
+        joined = ", ".join(sorted(allowed))
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Token is missing required scope (need one of: {joined}).",
+        )
+
+    return _checker
+
+
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
     """Allow access only to main_admin or the delegated OIDC admin."""
     if current_user.role not in {"main_admin", "admin"}:

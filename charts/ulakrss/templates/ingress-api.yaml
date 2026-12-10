@@ -1,0 +1,36 @@
+{{- if .Values.apiIngress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "ulakrss.fullname" . }}-api
+  labels:
+    {{- include "ulakrss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  {{- with .Values.apiIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.apiIngress.className }}
+  ingressClassName: {{ .Values.apiIngress.className }}
+  {{- end }}
+  {{- if .Values.apiIngress.tls }}
+  tls:
+    {{- toYaml .Values.apiIngress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.apiIngress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "ulakrss.fullname" $ }}-api
+                port:
+                  number: {{ $.Values.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}

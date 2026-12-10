@@ -6,23 +6,31 @@ This document describes UlakRSS's runtime topology, dual-database design, data i
 
 ## 1. High-Level System Topology
 
-A single Python 3.12+ container image (`ulakrss`) powers two runtime entrypoints with **no external message broker or cache** (no Redis or RabbitMQ):
+A single Python 3.12+ container image (`ulakrss`) powers cleanly isolated runtime entrypoints with **no external message broker or cache** (no Redis or RabbitMQ):
 
-- **`api`** (`uvicorn ulakrss.main:app`): Serves the built React/shadcn/ui Web UI (`web/dist`), versioned REST API (`/api/v1/*`), OIDC & local `main_admin` authentication, Server-Sent Events (SSE) streaming, native Streamable HTTP `/mcp` server, and authenticated PDF archive downloads.
+- **`web`** (`uvicorn ulakrss.web_app:app`, port `8080` in Kubernetes): Zero-secret static server for the built React/shadcn/ui Web UI (`web/dist`) and `/config.js` — holds no secrets and exposes no `/api/*` or `/mcp/*` routes. (In single-host Docker Compose, `api` can optionally serve `web/dist` when `SERVE_WEB_UI=true`.)
+- **`api`** (`uvicorn ulakrss.main:app`, port `8000`): Serves the versioned REST API (`/api/v1/*`), OIDC & local `main_admin` authentication, Server-Sent Events (SSE) streaming, and authenticated PDF archive downloads. Exposed only via a separate opt-in `apiIngress` in Kubernetes.
+- **`mcp`** (`uvicorn ulakrss.mcp.app:app`, port `8001`, opt-in): Standalone **zero-secret** Streamable HTTP MCP server (`/mcp/`). Holds no database credentials, encryption keys, or OIDC/admin secrets — forwards each caller's Bearer PAT exclusively to `api` over internal HTTP (`ULAKRSS_API_URL`).
 - **`worker`** (`python -m ulakrss.worker`): Runs periodic RSS/Atom feed polling, `nh3` HTML sanitization, automatic YAKE/AI tagging, AI Smart Dashboard snapshot generation, cron scheduling & retention pruning, stale-job recovery, and opt-in WeasyPrint PDF archiving.
 
 ```mermaid
 flowchart TB
     subgraph Clients["Clients"]
-        Web["Web UI (React + shadcn/ui)"]
+        WebClient["Browser (Web UI)"]
         Mobile["Flutter / Mobile Client (OIDC PKCE + JWT)"]
-        MCP["MCP Clients (Claude, Cursor, Agents)"]
+        MCPClient["MCP Clients (Claude, Cursor, Agents)"]
     end
 
-    Proxy["Reverse Proxy / K8s Ingress (TLS + X-Accel-Buffering: no)"]
+    subgraph Ingresses["Separate Ingresses / Reverse Proxy"]
+        WebIng["Web Ingress (rss.example.com)"]
+        ApiIng["Opt-In API Ingress (api.rss.example.com, SSE no-buffering)"]
+        McpIng["Opt-In MCP Ingress (mcp.rss.internal)"]
+    end
 
     subgraph Runtime["UlakRSS Runtime (Single Container Image)"]
-        API["api Pods (uvicorn ulakrss.main:app)\nREST /api/v1/* · SSE · /mcp · Web UI"]
+        WebPod["web Pods (ulakrss.web_app:app)\nZero Secrets · Static UI + /config.js"]
+        MCPPod["mcp Pods (ulakrss.mcp.app:app)\nZero Secrets · PAT-Forwarding Proxy"]
+        API["api Pods (ulakrss.main:app)\nREST /api/v1/* · OIDC · SSE"]
         Worker["worker Pods (python -m ulakrss.worker)\nPoller · Tagger · AI Digests · PDF Archiver"]
     end
 
@@ -37,10 +45,11 @@ flowchart TB
         LLM["LLM Providers via LiteLLM\n(OpenAI, Anthropic, Gemini, Ollama, vLLM)"]
     end
 
-    Web --> Proxy
-    Mobile --> Proxy
-    MCP --> Proxy
-    Proxy --> API
+    WebClient --> WebIng --> WebPod
+    WebClient --> ApiIng
+    Mobile --> ApiIng --> API
+    MCPClient --> McpIng --> MCPPod
+    MCPPod -- "Internal HTTP (Bearer PAT)" --> API
 
     API <--> DB
     Worker <--> DB

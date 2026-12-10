@@ -183,6 +183,7 @@ async def admin_password_login(
             detail=str(exc),
         ) from exc
 
+    cookie_domain = settings.session_cookie_domain.strip() or None
     response.set_cookie(
         key=settings.session_cookie_name,
         value=session_token,
@@ -190,6 +191,7 @@ async def admin_password_login(
         httponly=True,
         secure=settings.session_cookie_secure,
         samesite="lax",
+        domain=cookie_domain,
     )
     return UserRead.model_validate(user)
 

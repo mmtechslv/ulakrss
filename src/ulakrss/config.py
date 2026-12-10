@@ -20,8 +20,15 @@ class Settings(BaseSettings):
 
     app_name: str = "UlakRSS"
     app_base_url: str = "http://localhost:8000"
+    api_public_url: str = ""
     cors_allowed_origins: str = ""
+    enable_api_docs: bool = True
+    serve_web_ui: bool = True
     debug: bool = False
+
+    # Standalone zero-secret MCP server upstream API settings
+    ulakrss_api_url: str = "http://127.0.0.1:8000"
+    mcp_upstream_timeout_seconds: float = 60.0
 
     # Dual-DB configuration: SQLite (default) or PostgreSQL (postgresql+asyncpg://...)
     database_url: str = "sqlite+aiosqlite:///./data/ulakrss.db"
@@ -34,6 +41,7 @@ class Settings(BaseSettings):
     )
     session_cookie_name: str = "ulakrss_session"
     session_cookie_secure: bool = True
+    session_cookie_domain: str = ""
     session_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 days
     oidc_state_cookie_name: str = "ulakrss_oidc_state"
     oidc_state_ttl_seconds: int = 600  # 10 minutes
@@ -94,11 +102,17 @@ class Settings(BaseSettings):
     def effective_oidc_redirect_uri(self) -> str:
         if self.oidc_redirect_uri:
             return self.oidc_redirect_uri
-        return f"{self.app_base_url.rstrip('/')}/api/v1/auth/oidc/callback"
+        origin = (self.api_public_url or self.app_base_url).rstrip("/")
+        return f"{origin}/api/v1/auth/oidc/callback"
 
     @property
     def allowed_cors_origins(self) -> list[str]:
-        return [item.strip() for item in self.cors_allowed_origins.split(",") if item.strip()]
+        origins = [item.strip() for item in self.cors_allowed_origins.split(",") if item.strip()]
+        if self.api_public_url and self.app_base_url:
+            web_origin = self.app_base_url.rstrip("/")
+            if web_origin and web_origin not in origins:
+                origins.append(web_origin)
+        return origins
 
     @property
     def allowed_mobile_redirect_uris(self) -> set[str]:

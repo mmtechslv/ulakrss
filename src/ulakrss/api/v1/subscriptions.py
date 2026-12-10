@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ulakrss.auth.dependencies import AuthContext, require_scope
+from ulakrss.auth.dependencies import AuthContext, require_any_scope, require_scope
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.ssrf import ResponseTooLargeError, SSRFBlockedError, validate_url
 from ulakrss.db.models import Feed, Subscription, utcnow
@@ -64,7 +64,7 @@ def get_feed_poller() -> FeedPoller:
 @router.get("", response_model=list[SubscriptionRead])
 async def list_subscriptions(
     category: str | None = Query(default=None, max_length=128),
-    auth: AuthContext = Depends(require_scope("feeds:read")),
+    auth: AuthContext = Depends(require_any_scope("feeds:read", "mcp")),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[SubscriptionRead]:
     """List the authenticated user's feed subscriptions."""

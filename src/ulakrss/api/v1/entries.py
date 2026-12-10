@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ulakrss.auth.dependencies import AuthContext, require_scope
+from ulakrss.auth.dependencies import AuthContext, require_any_scope, require_scope
 from ulakrss.db.models import Entry, Feed, Subscription, UserEntryState, utcnow
 from ulakrss.db.session import get_db_session
 from ulakrss.repositories.search import get_search_repository
@@ -66,7 +66,7 @@ async def list_entries(
     unread_only: bool = Query(default=False),
     starred_only: bool = Query(default=False),
     q: str | None = Query(default=None, min_length=1, max_length=256),
-    auth: AuthContext = Depends(require_scope("feeds:read")),
+    auth: AuthContext = Depends(require_any_scope("feeds:read", "mcp")),
     session: AsyncSession = Depends(get_db_session),
 ) -> CursorPage[EntryRead]:
     """List or full-text search entries across the current user's subscriptions."""

@@ -12,18 +12,30 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ulakrss.auth.dependencies import AuthContext, require_scope
+from ulakrss.auth.dependencies import AuthContext, require_any_scope, require_scope
+from ulakrss.config import Settings, get_settings
 from ulakrss.db.models import Dashboard, DashboardSnapshot, utcnow
 from ulakrss.db.session import get_db_session
 from ulakrss.schemas.ai import (
+    AdhocDigestRequest,
+    AdhocDigestResponse,
     DashboardCreate,
+    DashboardDigest,
     DashboardRead,
     DashboardRefreshResponse,
     DashboardSnapshotRead,
     DashboardUpdate,
 )
 from ulakrss.schemas.common import CursorPage, decode_entry_cursor, encode_entry_cursor
-from ulakrss.services.ai.dashboards import enqueue_dashboard_snapshot
+from ulakrss.services.ai.chat import retrieve_chat_context_entries
+from ulakrss.services.ai.dashboards import (
+    AIConfigMissingError,
+    _sanitize_digest_citations,
+    enqueue_dashboard_snapshot,
+    resolve_user_ai_config,
+)
+from ulakrss.services.ai.llm import LiteLLMClient, LLMClient, LLMServiceError
+from ulakrss.services.ai.prompts import DASHBOARD_SYSTEM_PROMPT, build_dashboard_user_prompt
 
 router = APIRouter(tags=["dashboards"])
 
@@ -40,9 +52,14 @@ def _format_sse(event: str, data: object) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
+def get_adhoc_llm_client(settings: Settings = Depends(get_settings)) -> LLMClient:
+    """FastAPI dependency returning the LLMClient for ad-hoc digests (overrideable in tests)."""
+    return LiteLLMClient(settings=settings)
+
+
 @router.get("/dashboards", response_model=list[DashboardRead])
 async def list_dashboards(
-    auth: AuthContext = Depends(require_scope("ai:read")),
+    auth: AuthContext = Depends(require_any_scope("ai:read", "mcp")),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[DashboardRead]:
     """List all Smart Dashboards owned by the authenticated user."""
@@ -81,10 +98,82 @@ async def create_dashboard(
     return DashboardRead.model_validate(dashboard)
 
 
+@router.post("/dashboards/adhoc-digest", response_model=AdhocDigestResponse)
+async def create_adhoc_digest(
+    body: AdhocDigestRequest,
+    auth: AuthContext = Depends(require_any_scope("ai:write", "mcp")),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    llm_client: LLMClient = Depends(get_adhoc_llm_client),
+) -> AdhocDigestResponse:
+    """Generate an on-demand cited AI topic digest across the user's subscribed entries."""
+    topic = body.topic.strip()
+    entries = await retrieve_chat_context_entries(
+        session,
+        user_id=auth.user.id,
+        query=topic,
+        feed_ids=body.feed_ids,
+        timeframe_days=body.timeframe_days,
+        limit=25,
+    )
+    if not entries:
+        return AdhocDigestResponse(
+            topic=topic,
+            timeframe_days=body.timeframe_days,
+            model_used="none",
+            source_count=0,
+            digest=DashboardDigest(
+                headline=f"No recent subscribed articles found for '{topic}'",
+                sections=[],
+                key_takeaways=[],
+                citations=[],
+            ),
+        )
+
+    try:
+        resolved_ai = await resolve_user_ai_config(
+            session,
+            user_id=auth.user.id,
+            settings=settings,
+        )
+    except AIConfigMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    user_prompt = build_dashboard_user_prompt(
+        dashboard_title=f"Ad-hoc Digest: {topic}",
+        dashboard_prompt=f"Summarize recent news about: {topic}",
+        entries=entries,
+    )
+    try:
+        digest, token_usage = await llm_client.generate_digest(
+            resolved_ai,
+            system_prompt=DASHBOARD_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+        )
+    except LLMServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    sanitized = _sanitize_digest_citations(digest, entries)
+    return AdhocDigestResponse(
+        topic=topic,
+        timeframe_days=body.timeframe_days,
+        model_used=resolved_ai.litellm_model,
+        source_count=len(entries),
+        digest=sanitized,
+        token_usage=token_usage,
+    )
+
+
 @router.get("/dashboards/{dashboard_id}", response_model=DashboardRead)
 async def get_dashboard(
     dashboard_id: UUID,
-    auth: AuthContext = Depends(require_scope("ai:read")),
+    auth: AuthContext = Depends(require_any_scope("ai:read", "mcp")),
     session: AsyncSession = Depends(get_db_session),
 ) -> DashboardRead:
     """Fetch a Smart Dashboard owned by the authenticated user."""
@@ -198,7 +287,7 @@ async def list_dashboard_snapshots(
     dashboard_id: UUID,
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None),
-    auth: AuthContext = Depends(require_scope("ai:read")),
+    auth: AuthContext = Depends(require_any_scope("ai:read", "mcp")),
     session: AsyncSession = Depends(get_db_session),
 ) -> CursorPage[DashboardSnapshotRead]:
     """Cursor-paginated historical snapshot list for a dashboard's archive switcher."""

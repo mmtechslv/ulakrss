@@ -247,6 +247,26 @@ export interface APIToken {
   token?: string;
 }
 
+declare global {
+  interface Window {
+    __ULAKRSS_CONFIG__?: {
+      apiBaseUrl?: string;
+    };
+  }
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window === "undefined") return "";
+  return (window.__ULAKRSS_CONFIG__?.apiBaseUrl ?? "").trim().replace(/\/+$/, "");
+}
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBaseUrl();
+  if (!base) return path;
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export class UlakClient {
   private bearerToken: string | null = null;
 
@@ -263,7 +283,7 @@ export class UlakClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await fetch(path, {
+    const response = await fetch(resolveApiUrl(path), {
       ...init,
       credentials: "include",
       headers: this.headers(
@@ -294,7 +314,7 @@ export class UlakClient {
   }
 
   async downloadBlob(path: string): Promise<Blob> {
-    const response = await fetch(path, {
+    const response = await fetch(resolveApiUrl(path), {
       credentials: "include",
       headers: this.headers(),
     });
@@ -706,7 +726,7 @@ export class UlakClient {
     init: RequestInit,
     onEvent: (event: string, data: unknown) => void,
   ): Promise<void> {
-    const response = await fetch(path, {
+    const response = await fetch(resolveApiUrl(path), {
       ...init,
       credentials: "include",
       headers: this.headers(

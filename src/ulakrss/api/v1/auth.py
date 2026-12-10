@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ulakrss.auth.dependencies import get_current_user
+from ulakrss.auth.dependencies import AuthContext, get_current_user, require_scope
 from ulakrss.auth.oidc import OIDCAuthError, OIDCClient, OIDCConfigError, upsert_oidc_user
 from ulakrss.config import Settings, get_settings
 from ulakrss.core.ratelimit import enforce_auth_rate_limit
@@ -142,7 +142,11 @@ async def oidc_callback(
     user = await upsert_oidc_user(session, identity)
     session_token = box.encrypt_json({"user_id": str(user.id)})
 
-    response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    redirect_target = (
+        f"{settings.app_base_url.rstrip('/')}/" if settings.api_public_url else "/"
+    )
+    cookie_domain = settings.session_cookie_domain.strip() or None
+    response = RedirectResponse(url=redirect_target, status_code=status.HTTP_302_FOUND)
     response.delete_cookie(
         key=settings.oidc_state_cookie_name,
         httponly=True,
@@ -156,6 +160,7 @@ async def oidc_callback(
         httponly=True,
         secure=settings.session_cookie_secure,
         samesite="lax",
+        domain=cookie_domain,
     )
     return response
 
@@ -166,12 +171,22 @@ async def logout(
     settings: Settings = Depends(get_settings),
 ) -> None:
     """Clear the authenticated web session cookie."""
+    cookie_domain = settings.session_cookie_domain.strip() or None
     response.delete_cookie(
         key=settings.session_cookie_name,
         httponly=True,
         secure=settings.session_cookie_secure,
         samesite="lax",
+        domain=cookie_domain,
     )
+
+
+@router.get("/mcp-check")
+async def mcp_auth_check(
+    auth: AuthContext = Depends(require_scope("mcp")),
+) -> dict[str, str]:
+    """Lightweight PAT + `mcp` scope verification endpoint for the standalone MCP service."""
+    return {"status": "ok", "user_id": str(auth.user.id)}
 
 
 async def _build_user_read(session: AsyncSession, user: User) -> UserRead:

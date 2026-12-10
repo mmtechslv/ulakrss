@@ -1,6 +1,7 @@
 import { KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { resolveApiUrl } from "@/api";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,7 +47,7 @@ export function LoginView({ onPatLogin, error }: LoginViewProps) {
         </CardHeader>
         <CardContent className="space-y-5">
           <Button asChild className="w-full" size="lg">
-            <a href="/api/v1/auth/oidc/login">
+            <a href={resolveApiUrl("/api/v1/auth/oidc/login")}>
               <LogIn className="size-4" />
               Continue with OIDC
             </a>

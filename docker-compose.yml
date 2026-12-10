@@ -4,6 +4,8 @@
 # Production-like PostgreSQL profile:
 #   DATABASE_URL=postgresql+asyncpg://ulakrss:ulakrss@postgres:5432/ulakrss \
 #   docker compose --profile postgres up --build
+# Optional standalone zero-secret MCP server (port 8001, talks internally to api):
+#   docker compose --profile mcp up --build
 
 x-ulakrss-common: &ulakrss-common
   build:
@@ -59,6 +61,31 @@ services:
       migrate:
         condition: service_completed_successfully
     command: ["python", "-m", "ulakrss.worker"]
+
+  # Optional standalone zero-secret MCP server (holds NO DB/encryption/OIDC/admin secrets).
+  # Talks exclusively to `api` over the internal Docker network forwarding each caller's PAT.
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ulakrss:0.2.0-alpha
+    profiles: ["mcp"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      ULAKRSS_API_URL: http://api:8000
+      MCP_UPSTREAM_TIMEOUT_SECONDS: ${MCP_UPSTREAM_TIMEOUT_SECONDS:-60}
+    ports:
+      - "${MCP_PORT:-8001}:8001"
+    command: ["uvicorn", "ulakrss.mcp.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
   postgres:
     image: postgres:16-alpine

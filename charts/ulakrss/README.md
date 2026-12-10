@@ -4,10 +4,12 @@ Official Kubernetes Helm chart for **[UlakRSS](https://github.com/mmtechslv/ulak
 
 ## Architecture
 
-This chart deploys:
-- **`api` Deployment:** Horizontally scalable FastAPI server (REST `/api/v1/*`, OIDC + local `main_admin` auth, SSE streaming, `/mcp` server, Web UI) with an Alembic `migrate` initContainer (serialized via PostgreSQL `pg_advisory_xact_lock`) and `startupProbe` / `livenessProbe` / `readinessProbe`.
-- **`worker` Deployment:** Background feed poller, `nh3` sanitizer, YAKE/AI auto-tagger, AI Smart Dashboard generator, cron scheduler, and WeasyPrint PDF archiver (uses `FOR UPDATE SKIP LOCKED` on PostgreSQL for safe multi-replica scaling).
-- **Optional resources:** `Ingress` (with SSE `proxy-buffering: "off"` annotations), `HorizontalPodAutoscaler`, `PodDisruptionBudget`, `NetworkPolicy`, `ServiceAccount`, `PersistentVolumeClaim` (`filesystem` archive storage), and optional Bitnami `postgresql` subchart.
+This chart deploys cleanly separated, least-privilege components from a single container image:
+- **`web` Deployment (`web.enabled: true`):** Zero-secret static Web UI server (`ulakrss.web_app:app`) serving ONLY `web/dist` and `/config.js` (zero DB credentials, zero encryption keys, zero `/api/*` or `/mcp/*` routes). The main `ingress` routes exclusively to `ulakrss-web`.
+- **`api` Deployment:** Horizontally scalable FastAPI server (`/api/v1/*`, OIDC + local `main_admin` auth, SSE streaming) with an Alembic `migrate` initContainer (`pg_advisory_xact_lock`) and `startupProbe` / `livenessProbe` / `readinessProbe`. **Not exposed on the main `ingress`** — enable `apiIngress.enabled=true` to expose on a dedicated, separate Ingress (with its own `ingressClassName`, host, IP allowlist, or TLS). API docs (`/docs`, `/openapi.json`) are disabled by default (`config.enableApiDocs: false`).
+- **`worker` Deployment:** Background feed poller, `nh3` sanitizer, YAKE/AI auto-tagger, AI Smart Dashboard generator, cron scheduler, and WeasyPrint PDF archiver (`FOR UPDATE SKIP LOCKED` on PostgreSQL).
+- **`mcp` Deployment (`mcp.enabled: false`):** Optional standalone **zero-secret** MCP server (`ulakrss.mcp.app:app`, port `8001`). Holds **NO** database credentials, **NO** `ENCRYPTION_KEY`, **NO** OIDC/admin secrets, and **NO** PVC; talks exclusively internally to `http://<fullname>-api:<port>` forwarding each caller's Bearer PAT. Can optionally be exposed on its own `mcp.ingress`.
+- **Optional resources:** Three independent Ingresses (`ingress`, `apiIngress`, `mcp.ingress`), `HorizontalPodAutoscaler`, `PodDisruptionBudget`, zero-trust `NetworkPolicy` (restricts `mcp` egress to `api` only and `web` egress to none), `ServiceAccount`, `PersistentVolumeClaim`, and optional Bitnami `postgresql` subchart.
 
 ---
 
@@ -66,21 +68,41 @@ api:
 worker:
   replicaCount: 2
 
+# Main Web UI Ingress (routes ONLY to ulakrss-web — zero /api or /mcp exposure)
 ingress:
   enabled: true
   className: nginx
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
   hosts:
     - host: rss.example.com
       paths:
         - path: /
           pathType: Prefix
 
+# Separate opt-in API & OIDC Ingress (can use a different IngressClass, WAF, or VPN/internal class)
+apiIngress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+  hosts:
+    - host: api.rss.example.com
+      paths:
+        - path: /api/v1
+          pathType: Prefix
+
+# Optional standalone zero-secret MCP pod (talks ONLY internally to ulakrss-api)
+mcp:
+  enabled: true
+  ingress:
+    enabled: false # Keep internal/Tailscale-only, or enable on a separate private IngressClass
+
 config:
   appBaseUrl: "https://rss.example.com"
+  apiPublicUrl: "https://api.rss.example.com"
   sessionCookieSecure: true
+  sessionCookieDomain: ".rss.example.com"
+  enableApiDocs: false
   oidcIssuerUrl: "https://auth.example.com/application/o/ulakrss/"
   oidcClientId: "ulakrss-client-id"
   trustedProxyIps: "10.0.0.0/8"
@@ -147,10 +169,17 @@ helm upgrade --install ulakrss charts/ulakrss --namespace ulakrss --create-names
 | `api.pdb.enabled` | `false` | Enable PodDisruptionBudget for `api` |
 | `api.resources.limits.memory` | `1Gi` | Memory limit for `api` pods |
 | `worker.replicaCount` | `1` | Number of `worker` replicas (scale `> 1` only with PostgreSQL) |
-| `service.type` / `service.port` | `ClusterIP` / `80` | Kubernetes Service exposing `ulakrss-api` |
-| `ingress.enabled` | `false` | Enable Ingress (pre-configured with SSE no-buffering annotations) |
-| `config.appBaseUrl` | `"https://ulakrss.local"` | Public base URL of the UlakRSS deployment |
+| `web.enabled` / `web.replicaCount` | `true` / `1` | Zero-secret static Web UI Deployment (keeps `/api/v1/*` off the main `ingress`) |
+| `mcp.enabled` / `mcp.replicaCount` | `false` / `1` | Standalone zero-secret MCP Deployment talking internally to `ulakrss-api` only |
+| `mcp.ingress.enabled` | `false` | Separate opt-in Ingress for `/mcp` (`ulakrss-mcp:8001`) |
+| `service.type` / `service.port` | `ClusterIP` / `80` | Kubernetes Service exposing `ulakrss-api` internally |
+| `ingress.enabled` | `false` | Web UI Ingress (routes to `ulakrss-web` when `web.enabled=true`) |
+| `apiIngress.enabled` | `false` | Separate opt-in Ingress for `/api/v1` (supports its own `className`, host, annotations, TLS) |
+| `config.appBaseUrl` | `"https://ulakrss.local"` | Public base URL of the Web UI |
+| `config.apiPublicUrl` | `""` | Separate public API origin (e.g. `"https://api.ulakrss.local"`) injected into `/config.js` |
 | `config.sessionCookieSecure` | `true` | Require HTTPS for session cookies |
+| `config.sessionCookieDomain` | `""` | Optional cookie domain (e.g. `".ulakrss.local"`) for split Web/API OIDC login |
+| `config.enableApiDocs` | `false` | Enable `/docs`, `/redoc`, and `/openapi.json` on `api` |
 | `config.oidcIssuerUrl` / `oidcClientId` | `""` | OpenID Connect provider configuration |
 | `config.adminUsername` | `""` | Enables local `main_admin` login at `/admin/login` |
 | `config.adminLoginAllowedIps` | `"127.0.0.1/32,::1/128"` | Allowed CIDRs for `/api/v1/admin/auth/login` |

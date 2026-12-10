@@ -2,9 +2,10 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "ulakrss.fullname" . }}
+  name: {{ include "ulakrss.fullname" . }}-web
   labels:
     {{- include "ulakrss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -27,9 +28,15 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
+                {{- if $.Values.web.enabled }}
+                name: {{ include "ulakrss.fullname" $ }}-web
+                port:
+                  number: {{ $.Values.web.service.port }}
+                {{- else }}
                 name: {{ include "ulakrss.fullname" $ }}-api
                 port:
                   number: {{ $.Values.service.port }}
+                {{- end }}
           {{- end }}
     {{- end }}
 {{- end }}
