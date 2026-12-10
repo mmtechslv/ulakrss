@@ -137,6 +137,7 @@ See [`.env.example`](.env.example) for the full annotated list.
 
 ## Documentation
 
+- **Roadmap (including Flutter Android & iOS Apps):** [ROADMAP.md](ROADMAP.md)
 - **System Architecture & Diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Contributing & Local Development Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Technical Specification & Roadmap:** [docs/SPEC.md](docs/SPEC.md)
