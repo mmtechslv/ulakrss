@@ -92,6 +92,23 @@ def test_extract_tags_yake_extracts_clean_keywords() -> None:
     assert any("linux" in t or "kernel" in t or "ebpf" in t for t in tags)
 
 
+def test_extract_tags_yake_strips_aggregator_boilerplate() -> None:
+    tags = extract_tags_yake(
+        "Postgres 19.0 query planner improvements at PlanetScale",
+        (
+            "Article URL: https://planetscale.com/blog/postgres-19 "
+            "Comments URL: https://news.ycombinator.com/item?id=999999 "
+            "Points: 342 # Comments: 118 "
+            "Discussion of PostgreSQL B-tree indexing and query planner latency."
+        ),
+        max_tags=5,
+    )
+    boilerplate = {"comments", "comments url", "article url", "points", "discussion"}
+    assert tags
+    assert not any(t in boilerplate for t in tags)
+    assert any("postgres" in t or "planetscale" in t or "query planner" in t for t in tags)
+
+
 @pytest.mark.asyncio
 async def test_poller_yake_tags_and_entries_filter_isolation(
     client: httpx.AsyncClient,
