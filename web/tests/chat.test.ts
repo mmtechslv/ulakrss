@@ -46,4 +46,17 @@ describe("buildChatPayload", () => {
     expect(payload.history[0]?.content).toBe("msg-4");
     expect(payload.history[9]?.content).toBe("msg-13");
   });
+
+  test("normalizes and deduplicates optional selectedTags", () => {
+    const payload = buildChatPayload({
+      message: "Summarize last 30 days of politics",
+      history: [],
+      selectedFeedIds: [],
+      selectedTags: [" #Politics ", "france", "politics"],
+      timeframeDays: 30,
+      aiConfigId: null,
+    });
+
+    expect(payload.tags).toEqual(["politics", "france"]);
+  });
 });

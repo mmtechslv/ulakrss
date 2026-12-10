@@ -9,6 +9,7 @@ export interface ChatPayloadOptions {
   message: string;
   history: ChatTurn[];
   selectedFeedIds: string[];
+  selectedTags?: string[];
   timeframeDays: number;
   aiConfigId: string | null;
 }
@@ -18,6 +19,7 @@ export interface ChatRequestPayload {
   history: ChatTurn[];
   timeframe_days: number;
   feed_ids?: string[];
+  tags?: string[];
   ai_config_id?: string;
 }
 
@@ -37,6 +39,12 @@ export function buildChatPayload(opts: ChatPayloadOptions): ChatRequestPayload {
 
   if (opts.selectedFeedIds.length > 0) {
     payload.feed_ids = opts.selectedFeedIds;
+  }
+  const cleanTags = (opts.selectedTags ?? [])
+    .map((t) => t.trim().toLowerCase().replace(/^#/, ""))
+    .filter(Boolean);
+  if (cleanTags.length > 0) {
+    payload.tags = Array.from(new Set(cleanTags));
   }
   if (opts.aiConfigId) {
     payload.ai_config_id = opts.aiConfigId;

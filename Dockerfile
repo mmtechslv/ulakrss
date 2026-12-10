@@ -15,6 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
     PATH="/app/.venv/bin:$PATH"
 
 # Install WeasyPrint (>=70.0) runtime dependencies + curl for API healthchecks

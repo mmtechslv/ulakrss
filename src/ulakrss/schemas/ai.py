@@ -323,5 +323,6 @@ class ChatStreamRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[ChatMessage] = Field(default_factory=list, max_length=20)
     feed_ids: list[UUID] | None = None
+    tags: list[str] | None = Field(default=None, max_length=10)
     timeframe_days: int = Field(default=14, ge=1, le=90)
     ai_config_id: UUID | None = None

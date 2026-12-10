@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from html import escape
+from uuid import UUID
 
 from ulakrss.db.models import Entry
 
@@ -58,6 +59,7 @@ def _neutralize_delimiters(text: str) -> str:
 def format_untrusted_articles(
     entries: list[Entry],
     *,
+    entry_tags_by_id: dict[UUID, list[str]] | None = None,
     max_chars_per_entry: int = 1800,
     max_total_chars: int = 40000,
 ) -> str:
@@ -75,9 +77,20 @@ def format_untrusted_articles(
         author = escape(_neutralize_delimiters(entry.author or ""), quote=True)
         published = entry.published_at.isoformat()
 
+        raw_tags = (
+            entry_tags_by_id.get(entry.id)
+            if entry_tags_by_id is not None
+            else (entry.tags if isinstance(entry.tags, list) else [])
+        ) or []
+        tags_attr = ""
+        if raw_tags:
+            joined_tags = ", ".join(str(t) for t in raw_tags)
+            tags_str = escape(_neutralize_delimiters(joined_tags), quote=True)
+            tags_attr = f' tags="{tags_str}"'
+
         block = (
             f'<untrusted_article entry_id="{entry.id}" published_at="{published}" '
-            f'title="{title}" author="{author}" url="{url}">\n'
+            f'title="{title}" author="{author}" url="{url}"{tags_attr}>\n'
             f"{body}\n"
             "</untrusted_article>"
         )
