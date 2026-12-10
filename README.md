@@ -61,7 +61,7 @@ python3 -c "import base64, os; print('ENCRYPTION_KEY=' + base64.urlsafe_b64encod
 docker compose up --build -d
 ```
 
-> **Prebuilt Multi-Arch Images (`linux/amd64`, `linux/arm64`):** Published automatically to GitHub Container Registry at **`ghcr.io/mmtechslv/ulakrss`** (tagged by release version such as `0.3.0-alpha`, plus `edge` on `main`). You can pull directly (`docker pull ghcr.io/mmtechslv/ulakrss:0.3.0-alpha`) or reference it in Kubernetes via [`charts/ulakrss/values.yaml`](charts/ulakrss/values.yaml).
+> **Prebuilt Multi-Arch Images (`linux/amd64`, `linux/arm64`):** Published automatically to GitHub Container Registry at **`ghcr.io/mmtechslv/ulakrss`** (tagged by release version such as `0.4.0-alpha`, plus `edge` on `main`). You can pull directly (`docker pull ghcr.io/mmtechslv/ulakrss:0.4.0-alpha`) or reference it in Kubernetes via [`charts/ulakrss/values.yaml`](charts/ulakrss/values.yaml).
 
 **Production-Like (PostgreSQL 16 Profile):**
 ```bash
@@ -127,7 +127,7 @@ helm upgrade --install ulakrss ulakrss/ulakrss --devel \
 
 # Or install directly via OCI
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \
-  --version 0.3.0-alpha \
+  --version 0.4.0-alpha \
   --namespace ulakrss --create-namespace \
   --set postgresql.enabled=true \
   --set postgresql.auth.password="<db-password>" \
@@ -167,7 +167,7 @@ See [`.env.example`](.env.example) for the full annotated list.
 - **Contributing & Local Development Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Technical Specification & Roadmap:** [docs/SPEC.md](docs/SPEC.md)
 - **Flutter / Mobile Client Integration:** [docs/FLUTTER_CLIENT.md](docs/FLUTTER_CLIENT.md)
-- **Changelog & Versioning (SemVer):** [CHANGELOG.md](CHANGELOG.md) (Current: `0.3.0-alpha`)
+- **Changelog & Versioning (SemVer):** [CHANGELOG.md](CHANGELOG.md) (Current: `0.4.0-alpha`)
 - **Progress Tracker:** [TODO.md](TODO.md)
 - **AI Agent Engineering Guide:** [AGENTS.md](AGENTS.md)
 
