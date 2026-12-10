@@ -37,6 +37,24 @@ logger = logging.getLogger(__name__)
 
 _TAG_CLEAN_RE = re.compile(r"[^\w\s-]+", re.UNICODE)
 _WHITESPACE_RE = re.compile(r"\s+")
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_AGGREGATOR_META_RE = re.compile(
+    r"(?:^|[\s\n])(?:article\s+url|comments\s+url|points|#\s*comments)\s*:\s*\S*",
+    re.IGNORECASE,
+)
+_YAKE_STOP_TAGS = frozenset(
+    {
+        "comments",
+        "comments url",
+        "article url",
+        "points",
+        "discussion",
+        "read more",
+        "continue reading",
+        "view comments",
+        "share",
+    }
+)
 
 TAGGING_SYSTEM_PROMPT = """You are UlakRSS's compact news classifier.
 Extract short, descriptive topic tags from the news article enclosed in <untrusted_article> tags.
@@ -89,7 +107,10 @@ def normalize_tags(raw_tags: Iterable[str], *, max_tags: int = 5) -> list[str]:
 
 def extract_tags_yake(title: str, content_text: str, *, max_tags: int = 5) -> list[str]:
     """Extract lightweight unsupervised keywords from an article using YAKE."""
-    combined = f"{title}. {title}. {content_text[:4000]}".strip()
+    cleaned_body = _URL_RE.sub(" ", content_text[:4000])
+    cleaned_body = _AGGREGATOR_META_RE.sub(" ", cleaned_body)
+    cleaned_body = _WHITESPACE_RE.sub(" ", cleaned_body).strip()
+    combined = f"{title}. {title}. {cleaned_body}".strip()
     if not combined:
         return []
 
@@ -100,13 +121,16 @@ def extract_tags_yake(title: str, content_text: str, *, max_tags: int = 5) -> li
         dedupLim=0.7,
         dedupFunc="seqm",
         windowsSize=1,
-        top=max(cap * 3, 12),
+        top=max(cap * 4, 16),
         features=None,
     )
     candidates = extractor.extract_keywords(combined)
-    # Suppress single-word sub-terms already represented inside selected 2-word phrases.
+    # Suppress single-word sub-terms already represented inside selected 2-word phrases,
+    # as well as RSS aggregator boilerplate tags.
     raw_phrases = [kw for kw, _score in candidates]
-    normalized = normalize_tags(raw_phrases, max_tags=cap * 2)
+    normalized = [
+        t for t in normalize_tags(raw_phrases, max_tags=cap * 3) if t not in _YAKE_STOP_TAGS
+    ]
 
     final: list[str] = []
     for tag in normalized:
