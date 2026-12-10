@@ -2,8 +2,8 @@ apiVersion: v2
 name: ulakrss
 description: Self-hostable, multi-user RSS reader and AI-powered news intelligence hub
 type: application
-version: 0.1.0-alpha
-appVersion: "0.1.0-alpha"
+version: 0.2.0-alpha
+appVersion: "0.2.0-alpha"
 keywords:
   - rss
   - ai

@@ -6,7 +6,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -47,16 +47,29 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def do_run_migrations(connection: Connection) -> None:
-    context.configure(
-        connection=connection,
-        target_metadata=target_metadata,
-        render_as_batch=True,
-        compare_type=True,
-    )
+_PG_MIGRATION_ADVISORY_LOCK_ID = 7321948102
 
-    with context.begin_transaction():
-        context.run_migrations()
+
+def do_run_migrations(connection: Connection) -> None:
+    is_pg = connection.dialect.name == "postgresql"
+    if is_pg:
+        # Serialize concurrent Alembic initContainers across multi-replica pods.
+        connection.execute(text(f"SELECT pg_advisory_lock({_PG_MIGRATION_ADVISORY_LOCK_ID})"))
+        connection.commit()
+    try:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=True,
+            compare_type=True,
+        )
+
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        if is_pg:
+            connection.execute(text(f"SELECT pg_advisory_unlock({_PG_MIGRATION_ADVISORY_LOCK_ID})"))
+            connection.commit()
 
 
 async def run_async_migrations() -> None:

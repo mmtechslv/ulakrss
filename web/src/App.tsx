@@ -198,7 +198,7 @@ export function App() {
                 Ulak<span className="text-[#FA5A05]">RSS</span>
               </span>
               <Badge variant="outline" className="ml-2 text-[10px]">
-                0.1.0-alpha
+                0.2.0-alpha
               </Badge>
             </div>
           </div>

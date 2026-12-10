@@ -4,6 +4,19 @@ All notable changes to **UlakRSS** will be documented in this file.
 
 This project adheres to [Semantic Versioning (SemVer 2.0.0)](https://semver.org/) and follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0-alpha] - 2026-12-10
+
+### Added
+- **Automatic News Tagging (`yake` + Optional Mini AI Model):** Automatically tags fetched articles during ingestion using local YAKE keyword extraction by default or an optional small/mini LLM (with YAKE fallback), plus per-user tag overrides (`user_entry_states.ai_tags`), Reader `#tag` filter/pills, and re-tagging endpoints.
+- **Global Admin AI Providers, Dedicated AI Groups & BYOK Lockout:** Admin-managed `global_ai_configs`, system tagging policy (`system_settings`), dedicated `ai_groups`, and `ai_managed_by_admin` lockout that routes managed users to admin-configured models while hiding/locking personal BYOK setup (`403 Forbidden`).
+- **Smart Multi-Week Agent Chat Retrieval:** Dual-DB OR-BM25 search (`match_any=True`), stopword stripping, natural-language timeframe inference (up to 90d), tag-aware matching + explicit `#tag` scoping in Chat UI, chronological weekly bucket spreading (`limit=30`), and sanitized `tags` attributes on `<untrusted_article>` XML blocks.
+- **shadcn/ui Web UI & Brand Logo:** Rebuilt Web UI with Tailwind CSS v4 + shadcn/ui components, dark/light theme support, and custom UlakRSS branding.
+- **Admin Auth, Diagnostics & Hardening:** IP-restricted local `main_admin` password login (`/admin/login`) with max-1 OIDC admin delegation, feed-health & worker diagnostics tab, auth endpoint rate limiting, SSE-safe security headers, worker stale-job recovery, and `fetch_locked_until` feed claim leases.
+
+### Fixed
+- **Security & Reliability:** Enforced outbound SSRF checks on LLM base URLs/redirects, atomic rotating refresh token consumption, strict `TRUSTED_PROXY_IPS` client IP extraction, and WeasyPrint archive SSRF/streaming hardening.
+- **Packaging & Linux Docker:** Anchored `/lib/` in `.gitignore` so `web/src/lib/utils.ts` is tracked, switched `docker-compose.yml` to a named `ulakrss_data` volume for non-root Linux (`uid 10001`) permissions, and set `LITELLM_LOCAL_MODEL_COST_MAP=True` in `Dockerfile`.
+
 ## [0.1.0-alpha] - 2026-12-09
 
 ### Added
