@@ -23,7 +23,7 @@ Self-hostable, multi-user RSS reader and AI-powered news intelligence hub with O
 cp .env.example .env
 uv run python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fernet.generate_key().decode())" >> .env
 
-# 2. Start api + worker (default SQLite + ./data volume)
+# 2. Start api + worker (default SQLite + ulakrss_data volume)
 docker compose up --build -d
 
 # 3. Bootstrap a local dev user & Personal Access Token (if not using OIDC yet)
