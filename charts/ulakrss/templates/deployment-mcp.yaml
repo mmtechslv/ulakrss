@@ -1,0 +1,63 @@
+{{- if .Values.mcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ulakrss.fullname" . }}-mcp
+  labels:
+    {{- include "ulakrss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: {{ .Values.mcp.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "ulakrss.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      labels:
+        {{- include "ulakrss.labels" . | nindent 8 }}
+        app.kubernetes.io/component: mcp
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "ulakrss.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: mcp
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uvicorn", "ulakrss.mcp.app:app", "--host", "0.0.0.0", "--port", "{{ .Values.mcp.port }}"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.mcp.port }}
+              protocol: TCP
+          # Zero secrets mounted (no DATABASE_URL, no ENCRYPTION_KEY, no OIDC/admin credentials).
+          # Talks exclusively to the internal API Service forwarding each caller's Bearer PAT.
+          env:
+            - name: ULAKRSS_API_URL
+              value: "http://{{ include "ulakrss.fullname" . }}-api:{{ .Values.service.port }}"
+            - name: MCP_UPSTREAM_TIMEOUT_SECONDS
+              value: {{ .Values.mcp.upstreamTimeoutSeconds | quote }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.mcp.resources | nindent 12 }}
+{{- end }}

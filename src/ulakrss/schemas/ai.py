@@ -305,6 +305,23 @@ class DashboardRefreshResponse(BaseModel):
     stream_url: str
 
 
+class AdhocDigestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str = Field(min_length=1, max_length=500)
+    timeframe_days: int = Field(default=7, ge=1, le=90)
+    feed_ids: list[UUID] | None = None
+
+
+class AdhocDigestResponse(BaseModel):
+    topic: str
+    timeframe_days: int
+    model_used: str
+    source_count: int
+    digest: DashboardDigest
+    token_usage: dict[str, int] = Field(default_factory=dict)
+
+
 # ---------------------------------------------------------------------------
 # Interactive Agent Chat
 # ---------------------------------------------------------------------------

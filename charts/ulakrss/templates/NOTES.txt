@@ -1,21 +1,40 @@
 UlakRSS {{ .Chart.AppVersion }} has been deployed!
 
-1. Application URL:
+1. Web UI:
 {{- if .Values.ingress.enabled }}
 {{- range $host := .Values.ingress.hosts }}
   http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
 {{- end }}
+{{- else if .Values.web.enabled }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ulakrss.fullname" . }}-web 8080:{{ .Values.web.service.port }}
 {{- else }}
   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ulakrss.fullname" . }}-api 8000:{{ .Values.service.port }}
-  Then visit http://127.0.0.1:8000
 {{- end }}
 
-2. Health & API endpoints:
-  - Liveness:  /api/v1/health/live
-  - Readiness: /api/v1/health
-  - OpenAPI:   /openapi.json
-  - MCP:       /mcp
+2. REST API (not exposed on the Web Ingress when web.enabled=true):
+{{- if .Values.apiIngress.enabled }}
+{{- range $host := .Values.apiIngress.hosts }}
+  http{{ if $.Values.apiIngress.tls }}s{{ end }}://{{ $host.host }}/api/v1
+{{- end }}
+{{- else }}
+  Internal Service only: http://{{ include "ulakrss.fullname" . }}-api:{{ .Values.service.port }}
+  (Enable `apiIngress.enabled=true` to expose on a separate Ingress, or port-forward locally.)
+{{- end }}
 
-3. Archive storage mode: {{ .Values.archiveStorage.mode }}
+3. Standalone Zero-Secret MCP Server:
+{{- if .Values.mcp.enabled }}
+{{- if .Values.mcp.ingress.enabled }}
+{{- range $host := .Values.mcp.ingress.hosts }}
+  http{{ if $.Values.mcp.ingress.tls }}s{{ end }}://{{ $host.host }}/mcp/
+{{- end }}
+{{- else }}
+  Internal Service only: http://{{ include "ulakrss.fullname" . }}-mcp:{{ .Values.mcp.service.port }}/mcp/
+  (Talks exclusively to ulakrss-api internally; enable `mcp.ingress.enabled=true` to expose.)
+{{- end }}
+{{- else }}
+  Disabled (`mcp.enabled=false`). Enable with `--set mcp.enabled=true`.
+{{- end }}
+
+4. Archive storage mode: {{ .Values.archiveStorage.mode }}
    Worker replicas: {{ .Values.worker.replicaCount }}
    (Only scale worker replicas > 1 when backed by PostgreSQL.)

@@ -1,22 +1,27 @@
-"""Tests for the mounted /mcp Streamable HTTP server, PAT auth, scopes, and all 4 tools."""
+"""Tests for standalone zero-secret MCP server, Web-only app, and API/MCP isolation."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.conftest import make_session_headers
-from ulakrss.config import Settings
+from ulakrss.api.v1.dashboards import get_adhoc_llm_client
+from ulakrss.api.v1.subscriptions import get_url_validator
+from ulakrss.config import Settings, get_settings
 from ulakrss.db.models import Dashboard, DashboardSnapshot, Entry, User
-from ulakrss.db.session import DatabaseManager
+from ulakrss.db.session import DatabaseManager, get_db_session
 from ulakrss.main import create_app
+from ulakrss.mcp.app import create_mcp_app
 from ulakrss.schemas.ai import DashboardDigest, DigestCitation, DigestSection
 from ulakrss.services.ai.llm import ResolvedLLMConfig
+from ulakrss.web_app import create_web_app
 
 
 class FakeMCPLLMClient:
@@ -87,22 +92,18 @@ async def _mcp_rpc(
     return await client.post("/mcp/", json=payload, headers=headers)
 
 
-async def test_mcp_auth_scopes_and_all_four_tools(
+async def test_standalone_zero_secret_mcp_auth_scopes_and_all_four_tools(
     test_settings: Settings,
     db_manager: DatabaseManager,
     db_session: AsyncSession,
     alice: User,
     bob: User,
 ) -> None:
-    # Prepare Alice & Bob data via REST endpoints first
-    base_app = create_app(
+    # Build API server (must NOT expose /mcp anymore)
+    api_app = create_app(
         test_settings,
         session_factory_getter=lambda: db_manager.session_factory,
     )
-
-    from ulakrss.api.v1.subscriptions import get_url_validator
-    from ulakrss.config import get_settings
-    from ulakrss.db.session import get_db_session
 
     async def _override_session() -> AsyncIterator[AsyncSession]:
         async with db_manager.session_factory() as s:
@@ -111,17 +112,23 @@ async def test_mcp_auth_scopes_and_all_four_tools(
     async def _public_validator(_url: str) -> list[str]:
         return ["93.184.216.34"]
 
-    base_app.dependency_overrides[get_settings] = lambda: test_settings
-    base_app.dependency_overrides[get_db_session] = _override_session
-    base_app.dependency_overrides[get_url_validator] = lambda: _public_validator
+    api_app.dependency_overrides[get_settings] = lambda: test_settings
+    api_app.dependency_overrides[get_db_session] = _override_session
+    api_app.dependency_overrides[get_url_validator] = lambda: _public_validator
 
     alice_headers = make_session_headers(test_settings, alice)
     bob_headers = make_session_headers(test_settings, bob)
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=base_app),
-        base_url="http://testserver",
+        transport=httpx.ASGITransport(app=api_app),
+        base_url="http://internal-api",
     ) as setup_client:
+        # Confirm /mcp is no longer mounted on the main API process
+        no_mcp_on_api = await setup_client.post(
+            "/mcp/", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )
+        assert no_mcp_on_api.status_code in {404, 405}
+
         # Alice creates a PAT WITH mcp scope and a PAT WITHOUT mcp scope
         mcp_pat_resp = await setup_client.post(
             "/api/v1/auth/tokens",
@@ -174,6 +181,7 @@ async def test_mcp_auth_scopes_and_all_four_tools(
         url="https://science.example.com/1",
         content_html="<p>New exoplanet atmosphere detected.</p>",
         content_text="New exoplanet atmosphere detected by telescope.",
+        tags=["astronomy", "exoplanet"],
         published_at=now - timedelta(hours=2),
     )
     bob_entry = Entry(
@@ -218,22 +226,27 @@ async def test_mcp_auth_scopes_and_all_four_tools(
     await db_session.commit()
     await db_session.refresh(alice_entry)
 
-    # Create app wired with FakeMCPLLMClient and run MCP session manager lifespan
-    mcp_app = create_app(
-        test_settings,
-        session_factory_getter=lambda: db_manager.session_factory,
-        llm_client_getter=lambda: FakeMCPLLMClient(alice_entry.id),
+    # Wire FakeMCPLLMClient onto the internal API app; standalone MCP app holds ZERO secrets/DB
+    api_app.dependency_overrides[get_adhoc_llm_client] = lambda: FakeMCPLLMClient(alice_entry.id)
+    mcp_app = create_mcp_app(
+        api_base_url="http://internal-api",
+        transport=httpx.ASGITransport(app=api_app),
     )
 
     async with mcp_app.state.mcp_server.session_manager.run(), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=mcp_app),
-        base_url="http://testserver",
+        base_url="http://mcpserver",
     ) as mcp_client:
+        # 0. Standalone MCP health probe works without auth
+        health = await mcp_client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["service"] == "ulakrss-mcp"
+
         # 1. Missing token -> 401
         unauth = await _mcp_rpc(mcp_client, method="tools/list")
         assert unauth.status_code == 401
 
-        # 2. PAT missing "mcp" scope -> 403
+        # 2. PAT missing "mcp" scope -> 403 (enforced via internal /api/v1/auth/mcp-check)
         forbidden = await _mcp_rpc(
             mcp_client, method="tools/list", bearer_token=alice_no_mcp_pat
         )
@@ -252,7 +265,7 @@ async def test_mcp_auth_scopes_and_all_four_tools(
             "trigger_digest",
         }
 
-        # 4. Tool: list_subscriptions (scoped to Alice only)
+        # 4. Tool: list_subscriptions (scoped to Alice only, fetched over internal API)
         subs_resp = await _mcp_rpc(
             mcp_client,
             method="tools/call",
@@ -263,29 +276,23 @@ async def test_mcp_auth_scopes_and_all_four_tools(
         assert subs_resp.status_code == 200
         subs_payload = subs_resp.json()
         assert not subs_payload["result"].get("isError"), subs_payload
-        subs_data = json.loads(subs_payload["result"]["content"][0]["text"])[
-            "subscriptions"
-        ]
+        subs_data = json.loads(subs_payload["result"]["content"][0]["text"])["subscriptions"]
         assert len(subs_data) == 1
         assert subs_data[0]["title"] == "Science Daily"
 
-        # 5. Tool: search_entries (FTS5 scoped to Alice only)
+        # 5. Tool: search_entries (FTS5 scoped to Alice only, includes tags)
         search_resp = await _mcp_rpc(
             mcp_client,
             method="tools/call",
-            params={
-                "name": "search_entries",
-                "arguments": {"query": "exoplanet", "since_days": 7},
-            },
+            params={"name": "search_entries", "arguments": {"query": "exoplanet"}},
             req_id=3,
             bearer_token=alice_mcp_pat,
         )
         assert search_resp.status_code == 200
-        search_data = json.loads(search_resp.json()["result"]["content"][0]["text"])[
-            "entries"
-        ]
+        search_data = json.loads(search_resp.json()["result"]["content"][0]["text"])["entries"]
         assert len(search_data) == 1
         assert search_data[0]["entry_id"] == str(alice_entry.id)
+        assert search_data[0]["tags"] == ["astronomy", "exoplanet"]
 
         # 6. Tool: get_dashboard_digest (works for Alice's dashboard, rejects Bob's)
         dash_resp = await _mcp_rpc(
@@ -315,7 +322,7 @@ async def test_mcp_auth_scopes_and_all_four_tools(
         assert bob_dash_resp.status_code == 200
         assert "error" in json.loads(bob_dash_resp.json()["result"]["content"][0]["text"])
 
-        # 7. Tool: trigger_digest (on-demand topic digest with grounded citations)
+        # 7. Tool: trigger_digest (calls internal POST /api/v1/dashboards/adhoc-digest)
         trig_resp = await _mcp_rpc(
             mcp_client,
             method="tools/call",
@@ -331,3 +338,60 @@ async def test_mcp_auth_scopes_and_all_four_tools(
         assert trig_data["digest"]["headline"] == "On-Demand MCP Topic Summary"
         assert trig_data["source_count"] == 1
         assert trig_data["digest"]["citations"][0]["entry_id"] == str(alice_entry.id)
+
+
+async def test_web_only_app_and_api_docs_split_isolation(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("<html><body>UlakRSS Web</body></html>", encoding="utf-8")
+    web_app = create_web_app(
+        api_public_url="https://api.rss.example.com/",
+        enable_hsts=True,
+        web_dist_dir=tmp_path,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=web_app),
+        base_url="http://web-ui",
+    ) as web_client:
+        health = await web_client.get("/healthz")
+        assert health.status_code == 200
+        assert health.json()["service"] == "ulakrss-web"
+
+        cfg_js = await web_client.get("/config.js")
+        assert cfg_js.status_code == 200
+        assert '"apiBaseUrl": "https://api.rss.example.com"' in cfg_js.text
+
+        root = await web_client.get("/")
+        assert root.status_code == 200
+        assert "UlakRSS Web" in root.text
+
+        # Confirm zero API, OpenAPI, or MCP endpoints exist on the Web UI pod
+        assert (await web_client.get("/api/v1/health")).status_code == 404
+        assert (await web_client.get("/docs")).status_code == 404
+        assert (await web_client.get("/openapi.json")).status_code == 404
+        assert (await web_client.post("/mcp/", json={})).status_code in {404, 405}
+
+    # Confirm API app respects enable_api_docs=False and split-host OIDC / CORS derivation
+    split_settings = Settings(
+        _env_file=None,
+        app_base_url="https://rss.example.com",
+        api_public_url="https://api.rss.example.com",
+        oidc_redirect_uri=None,
+        session_cookie_domain=".rss.example.com",
+        enable_api_docs=False,
+        serve_web_ui=False,
+    )
+    assert (
+        split_settings.effective_oidc_redirect_uri
+        == "https://api.rss.example.com/api/v1/auth/oidc/callback"
+    )
+    assert "https://rss.example.com" in split_settings.allowed_cors_origins
+
+    locked_api = create_app(split_settings)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=locked_api),
+        base_url="http://api-only",
+    ) as api_client:
+        assert (await api_client.get("/api/v1/health/live")).status_code == 200
+        assert (await api_client.get("/docs")).status_code == 404
+        assert (await api_client.get("/openapi.json")).status_code == 404
+        assert (await api_client.get("/")).status_code == 404

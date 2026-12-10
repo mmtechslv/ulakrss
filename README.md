@@ -88,8 +88,14 @@ LLM_ALLOWED_PRIVATE_ENDPOINTS=http://ollama:11434,http://100.64.1.10:4000
 3. **Disable response buffering** for Server-Sent Events (`/api/v1/snapshots/{id}/stream` and `/api/v1/chat/stream`). UlakRSS sends `X-Accel-Buffering: no`, and on Nginx you should also set `proxy_buffering off;` and `proxy_read_timeout 300s;`.
 
 ### Connecting MCP Clients (Claude Desktop, Cursor, etc.)
-1. Create a **Personal Access Token** in **Settings → Personal Access Tokens**.
-2. Point your Streamable HTTP MCP client at `https://rss.example.com/mcp` with header:
+The MCP server runs as an isolated, **zero-secret** container (`ulakrss.mcp.app:app`, port `8001`) that holds no database credentials or encryption keys and communicates exclusively with `api` over internal HTTP:
+
+1. Start the opt-in MCP container via Docker Compose (or set `mcp.enabled=true` in Helm):
+   ```bash
+   docker compose --profile mcp up -d
+   ```
+2. Create a **Personal Access Token** with the `mcp` scope in **Settings → Personal Access Tokens**.
+3. Point your Streamable HTTP MCP client at `http://localhost:8001/mcp/` (or your dedicated MCP Ingress) with header:
    ```text
    Authorization: Bearer <your-ulakrss-pat>
    ```
@@ -98,7 +104,11 @@ LLM_ALLOWED_PRIVATE_ENDPOINTS=http://ollama:11434,http://100.64.1.10:4000
 
 ## Kubernetes Deployment (Helm)
 
-Prebuilt OCI Helm charts are published to GitHub Container Registry at **`oci://ghcr.io/mmtechslv/charts/ulakrss`** (with separate horizontally scalable `api` and `worker` Deployments, `startupProbe`/`livenessProbe`/`readinessProbe`, `HPA`, `PodDisruptionBudget`, `NetworkPolicy`, and `filesystem` or stateless `s3` archive storage).
+Prebuilt OCI Helm charts are published to GitHub Container Registry at **`oci://ghcr.io/mmtechslv/charts/ulakrss`** with least-privilege component isolation:
+- Separate **`web`** Deployment (zero-secret static UI on `ingress` — `/api/v1/*` is **not** exposed on the main Ingress)
+- Separate **`api`** Deployment (internal by default; expose via dedicated opt-in **`apiIngress`** with its own `ingressClassName`, host, and TLS)
+- Separate **`worker`** Deployment (horizontally scalable on PostgreSQL)
+- Optional standalone zero-secret **`mcp`** Deployment (`mcp.enabled=true`) with its own opt-in **`mcp.ingress`** (talks exclusively to `api` internally)
 
 ```bash
 helm upgrade --install ulakrss oci://ghcr.io/mmtechslv/charts/ulakrss \

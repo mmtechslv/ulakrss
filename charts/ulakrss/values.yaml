@@ -43,17 +43,60 @@ worker:
       cpu: 1000m
       memory: 1Gi
 
+# Dedicated zero-secret Web UI static server (serves ONLY web/dist + /config.js, ZERO /api or /mcp routes).
+# Keeps the main `ingress` completely isolated from `/api/v1/*`, `/docs`, and `/mcp`.
+web:
+  enabled: true
+  replicaCount: 1
+  port: 8080
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+# Dedicated zero-secret MCP server pod (holds NO DB credentials, NO ENCRYPTION_KEY, NO OIDC/admin secrets).
+# Communicates exclusively with `ulakrss-api` over internal ClusterIP forwarding each caller's Bearer PAT.
+mcp:
+  enabled: false
+  replicaCount: 1
+  port: 8001
+  upstreamTimeoutSeconds: 60
+  service:
+    type: ClusterIP
+    port: 8001
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: mcp.ulakrss.local
+        paths:
+          - path: /mcp
+            pathType: Prefix
+    tls: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 service:
   type: ClusterIP
   port: 80
 
+# Main Web UI Ingress (routes ONLY to `ulakrss-web` when web.enabled=true — never exposes /api/v1/*).
 ingress:
   enabled: false
   className: ""
-  annotations:
-    # Required for Server-Sent Events (/api/v1/snapshots/{id}/stream & /api/v1/chat/stream)
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+  annotations: {}
   hosts:
     - host: ulakrss.local
       paths:
@@ -61,10 +104,32 @@ ingress:
           pathType: Prefix
   tls: []
 
+# Separate opt-in Ingress for the UlakRSS REST API & OIDC endpoints (/api/v1/*).
+# Can use a different IngressClass (e.g. internal/VPN/Tailscale or separate public API host).
+apiIngress:
+  enabled: false
+  className: ""
+  annotations:
+    # Required for Server-Sent Events (/api/v1/snapshots/{id}/stream & /api/v1/chat/stream)
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+  hosts:
+    - host: api.ulakrss.local
+      paths:
+        - path: /api/v1
+          pathType: Prefix
+  tls: []
+
 config:
   appBaseUrl: "https://ulakrss.local"
+  # Set when `apiIngress` serves the API on a separate host (e.g. "https://api.ulakrss.local")
+  apiPublicUrl: ""
   corsAllowedOrigins: ""
   sessionCookieSecure: true
+  # Set to parent domain (e.g. ".ulakrss.local") for cross-subdomain Web/API OIDC login
+  sessionCookieDomain: ""
+  # Disabled by default in Kubernetes so /docs, /redoc, and /openapi.json are not exposed
+  enableApiDocs: false
   oidcIssuerUrl: ""
   oidcClientId: ""
   oidcScopes: "openid email profile"
