@@ -75,7 +75,7 @@ uv run ruff format --check .
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run pytest
 
 # Live PostgreSQL 16 integration tests (optional, requires running Postgres)
-TEST_POSTGRES_URL="postgresql+asyncpg://ulakrss:ulakrss@127.0.0.1:5432/ulakrss" \
+POSTGRES_TEST_URL="postgresql+asyncpg://ulakrss:ulakrss@127.0.0.1:5432/ulakrss" \
   uv run pytest tests/test_postgres_integration.py -v
 ```
 
