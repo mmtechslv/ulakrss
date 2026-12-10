@@ -4,7 +4,7 @@ This document outlines the high-level direction and upcoming milestones for **Ul
 
 ---
 
-## Completed Foundation (`0.1.0-alpha` – `0.2.0-alpha`)
+## Completed Foundation (`0.1.0-alpha` – `0.3.0-alpha`)
 
 - **Core Self-Hosted Platform:** Multi-user RSS/Atom ingestion, dual-database support (SQLite & PostgreSQL), full-text search, OPML import/export, and server-side HTML sanitization.
 - **AI Intelligence & Governance:** Smart Dashboards with SSE streaming and scheduled archives, Smart Agent Chat, automatic YAKE/AI article tagging, BYOK keys, and admin-managed Global AI Groups.
