@@ -27,7 +27,10 @@ x-ulakrss-common: &ulakrss-common
     TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     LLM_ALLOWED_PRIVATE_ENDPOINTS: ${LLM_ALLOWED_PRIVATE_ENDPOINTS:-}
   volumes:
-    - ./data:/data
+    # Named volume inherits /data ownership (uid 10001) automatically on Linux & macOS.
+    # If you prefer a host bind mount (./data:/data) on Linux, run:
+    #   mkdir -p data && sudo chown -R 10001:10001 data
+    - ulakrss_data:/data
 
 services:
   migrate:
@@ -76,4 +79,5 @@ services:
       retries: 10
 
 volumes:
+  ulakrss_data:
   postgres_data:
