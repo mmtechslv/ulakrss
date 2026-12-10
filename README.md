@@ -6,58 +6,143 @@
   </picture>
 </p>
 
-# UlakRSS
+<h1 align="center">UlakRSS</h1>
 
-Self-hostable, multi-user RSS reader and AI-powered news intelligence hub with OIDC auth, customizable Smart Dashboards, native MCP server, and PDF archiving. Built with Python 3.12+, FastAPI, SQLAlchemy 2.0 (SQLite & PostgreSQL), and ready for Docker & Kubernetes.
+<p align="center">
+  <strong>Self-hostable, multi-user RSS reader and AI-powered news intelligence hub.</strong><br />
+  No Redis, no RabbitMQ, no bloated infrastructure — one container image, SQLite or PostgreSQL, ready for Docker Compose and Kubernetes.
+</p>
+
+---
+
+## Features at a Glance
+
+- **Multi-User RSS & Atom Reader:** Shared-feed deduplication, OPML 2.0 import/export, site feed auto-discovery, full-text search (SQLite FTS5 / PostgreSQL `tsvector` GIN), keyboard shortcuts, read/star states, and bulk mark-as-read.
+- **Automatic Article Tagging:** Extracts topic tags on fetched news automatically using local **[YAKE](https://github.com/INESCTEC/yake)** (zero LLM cost by default) or an optional small/mini AI model, with `#tag` filtering in the Reader and Chat UI.
+- **AI Smart Dashboards & Scheduled Briefings:** Define custom natural-language briefings with on-demand `202 Accepted` + Server-Sent Events (SSE) streaming, opt-in cron schedules, historical snapshot archives, and grounded article citations.
+- **Smart Interactive Agent Chat:** Multi-week topic synthesis powered by stopword-stripped OR-BM25 full-text search, tag matching, weekly chronological spreading, explicit `#tag`/feed/timeframe scoping, and streaming citations.
+- **Flexible AI Governance (BYOK + Managed Groups):** Users can bring their own Fernet-encrypted OpenAI, Anthropic, Gemini, Ollama, or vLLM keys — or admins can configure **Global AI Providers**, system tagging policies, and **Dedicated Managed AI Groups** that lock personal BYOK setup for managed users.
+- **Modern Authentication & Admin Controls:** OIDC Discovery + PKCE (Authentik, Authelia, Keycloak, Google, etc.), scoped Personal Access Tokens (PATs), IP-restricted local `main_admin` login (`/admin/login`) with max-1 OIDC admin delegation, feed-health diagnostics, and Flutter/mobile rotating refresh tokens.
+- **Native `/mcp` Server:** Built-in Streamable HTTP Model Context Protocol server authenticated via PATs (`list_subscriptions`, `search_entries`, `get_dashboard_digest`, `trigger_digest`).
+- **Opt-In PDF Archiving:** Multi-user deduplicated WeasyPrint PDF snapshots stored on local `filesystem` PVCs or stateless `s3`-compatible object storage.
+- **Security-First Design:** Strict outbound SSRF protection across feed polling, redirects, WeasyPrint, and LLM base URLs; server-side `nh3` HTML sanitization with tracking-pixel removal; and `<untrusted_article>` XML prompt-injection guardrails.
+
+---
+
+## Self-Hosting Quickstart (Docker Compose)
+
+UlakRSS runs as a single container image powering two processes (`api` and `worker`) plus a one-shot `migrate` init service.
+
+### 1. Clone and Configure `.env`
+
+```bash
+git clone https://github.com/mmtechslv/ulakrss.git
+cd ulakrss
+cp .env.example .env
+```
+
+Generate a 32-byte URL-safe Fernet `ENCRYPTION_KEY` (used to encrypt stored LLM API keys and web session cookies) and append it to `.env`:
+
+```bash
+# Using Python (no extra packages needed):
+python3 -c "import base64, os; print('ENCRYPTION_KEY=' + base64.urlsafe_b64encode(os.urandom(32)).decode())" >> .env
+```
+
+> **Tip (First-Time Admin Access):** If you don't have an OIDC identity provider wired up yet, set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` (and keep `ADMIN_LOGIN_ALLOWED_IPS` restricted to your LAN/VPN/localhost), then sign in at `http://localhost:8000/admin/login`.
+
+### 2. Start UlakRSS
+
+**Default (Zero-Config SQLite + Named Volume):**
+```bash
+docker compose up --build -d
+```
+
+**Production-Like (PostgreSQL 16 Profile):**
+```bash
+DATABASE_URL=postgresql+asyncpg://ulakrss:ulakrss@postgres:5432/ulakrss \
+  docker compose --profile postgres up --build -d
+```
+
+Open **`http://localhost:8000`** (API docs at **`http://localhost:8000/docs`**).
+
+*(Optional: for quick local testing without OIDC or admin login, you can bootstrap a dev user & PAT via `docker compose exec api python -m ulakrss.cli bootstrap-dev-user`.)*
+
+---
+
+## Self-Hosting Tips
+
+### Using Self-Hosted / Private LLMs (Ollama, vLLM, LiteLLM Proxy)
+By default, UlakRSS blocks outbound requests to loopback, RFC1918 private IPs, and Tailscale/CGNAT (`100.64.0.0/10`) ranges to prevent SSRF. To allow a self-hosted LLM gateway, explicitly allowlist it in `.env`:
+
+```dotenv
+LLM_ALLOWED_PRIVATE_ENDPOINTS=http://ollama:11434,http://100.64.1.10:4000
+```
+
+> **Linux + Tailscale Note:** On native Linux Docker hosts where containers cannot reach Tailscale MagicDNS (`100.100.100.100`) or `tailscale0` across the Docker bridge, ensure `firewalld` allows Docker bridge masquerading or use a local `docker-compose.override.yml` with `network_mode: host` on `migrate`, `api`, and `worker`.
+
+### Running Behind a Reverse Proxy (Nginx, Caddy, Traefik)
+1. Set `APP_BASE_URL=https://rss.example.com` and `SESSION_COOKIE_SECURE=true` in `.env`.
+2. Set `TRUSTED_PROXY_IPS` to your proxy's IP/CIDR (e.g., `172.18.0.1/32` or `10.0.0.0/8`) so `ADMIN_LOGIN_ALLOWED_IPS` and auth rate limiting see the real client IP via `X-Forwarded-For`.
+3. **Disable response buffering** for Server-Sent Events (`/api/v1/snapshots/{id}/stream` and `/api/v1/chat/stream`). UlakRSS sends `X-Accel-Buffering: no`, and on Nginx you should also set `proxy_buffering off;` and `proxy_read_timeout 300s;`.
+
+### Connecting MCP Clients (Claude Desktop, Cursor, etc.)
+1. Create a **Personal Access Token** in **Settings → Personal Access Tokens**.
+2. Point your Streamable HTTP MCP client at `https://rss.example.com/mcp` with header:
+   ```text
+   Authorization: Bearer <your-ulakrss-pat>
+   ```
+
+---
+
+## Kubernetes Deployment (Helm)
+
+A production-ready Helm chart is included at [`charts/ulakrss`](charts/ulakrss) with separate horizontally scalable `api` and `worker` Deployments, `startupProbe`/`livenessProbe`/`readinessProbe`, `HPA`, `PodDisruptionBudget`, `NetworkPolicy`, and `filesystem` or stateless `s3` archive storage.
+
+```bash
+helm dependency update charts/ulakrss
+
+helm upgrade --install ulakrss charts/ulakrss \
+  --namespace ulakrss --create-namespace \
+  --set api.replicaCount=2 \
+  --set worker.replicaCount=2 \
+  --set config.appBaseUrl=https://rss.example.com \
+  --set secrets.databaseUrl="postgresql+asyncpg://user:pass@postgres:5432/ulakrss" \
+  --set secrets.encryptionKey="<fernet-key>"
+```
+
+> **Scaling Note:** Scale `worker.replicaCount > 1` only when backed by **PostgreSQL** (`FOR UPDATE SKIP LOCKED`). Keep `worker.replicaCount=1` when using SQLite.
+
+---
+
+## Key Environment Variables
+
+See [`.env.example`](.env.example) for the full annotated list.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./data/ulakrss.db` | SQLite or PostgreSQL (`postgresql+asyncpg://...`) connection string |
+| `ENCRYPTION_KEY` | *(required)* | Fernet key for encrypting BYOK/global LLM API keys and session cookies |
+| `APP_BASE_URL` | `http://localhost:8000` | Public base URL of your UlakRSS instance |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS |
+| `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | *(empty)* | OpenID Connect provider settings (Discovery + PKCE) |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | *(empty)* | Enables local `main_admin` login at `/admin/login` |
+| `ADMIN_LOGIN_ALLOWED_IPS` | `127.0.0.1/32,::1/128` | CIDRs allowed to access `/api/v1/admin/auth/login` |
+| `TRUSTED_PROXY_IPS` | *(empty)* | Reverse-proxy CIDRs trusted for `X-Forwarded-For` |
+| `LLM_ALLOWED_PRIVATE_ENDPOINTS` | *(empty)* | Private/LAN/Tailscale LLM base URLs or CIDRs exempted from SSRF blocks |
+| `ARCHIVE_STORAGE_BACKEND` | `filesystem` | `filesystem` (local/PVC) or `s3` (S3-compatible object storage) |
+
+---
 
 ## Documentation
+
+- **System Architecture & Diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Contributing & Local Development Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Technical Specification & Roadmap:** [docs/SPEC.md](docs/SPEC.md)
-- **Engineering & Agent Guidelines:** [AGENTS.md](AGENTS.md)
-- **Progress & Task Tracker:** [TODO.md](TODO.md)
+- **Flutter / Mobile Client Integration:** [docs/FLUTTER_CLIENT.md](docs/FLUTTER_CLIENT.md)
 - **Changelog & Versioning (SemVer):** [CHANGELOG.md](CHANGELOG.md) (Current: `0.2.0-alpha`)
+- **Progress Tracker:** [TODO.md](TODO.md)
+- **AI Agent Engineering Guide:** [AGENTS.md](AGENTS.md)
 
-## Quickstart (Docker Compose)
+## License
 
-```bash
-# 1. Create a .env file with a fresh Fernet ENCRYPTION_KEY
-cp .env.example .env
-uv run python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fernet.generate_key().decode())" >> .env
-
-# 2. Start api + worker (default SQLite + ulakrss_data volume)
-docker compose up --build -d
-
-# 3. Bootstrap a local dev user & Personal Access Token (if not using OIDC yet)
-docker compose exec api python -m ulakrss.cli bootstrap-dev-user
-
-# Open http://localhost:8000 (or http://localhost:8000/docs for OpenAPI 3.1)
-# To test with PostgreSQL 16:
-# DATABASE_URL=postgresql+asyncpg://ulakrss:ulakrss@postgres:5432/ulakrss docker compose --profile postgres up --build -d
-```
-
-## Quickstart (Local Development)
-
-```bash
-# 1. Install dependencies (requires uv + Python 3.12+)
-uv sync
-
-# 2. Configure environment
-cp .env.example .env
-# Generate and paste an ENCRYPTION_KEY into .env:
-uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-
-# 3. Apply database migrations (defaults to local SQLite in ./data/ulakrss.db)
-uv run alembic upgrade head
-
-# 4. Run the API server
-uv run uvicorn ulakrss.main:app --reload
-
-# 5. In a second terminal, run the background feed poller worker
-uv run python -m ulakrss.worker
-```
-
-## Testing & Linting
-
-```bash
-uv run pytest
-uv run ruff check .
-```
+Licensed under the terms in [LICENSE](LICENSE).
