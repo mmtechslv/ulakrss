@@ -1,5 +1,7 @@
 # UlakRSS Helm Chart
 
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/ulakrss)](https://artifacthub.io/packages/search?repo=ulakrss)
+
 Official Kubernetes Helm chart for **[UlakRSS](https://github.com/mmtechslv/ulakrss)** — a self-hostable, multi-user RSS reader and AI-powered news intelligence hub.
 
 ## Architecture
